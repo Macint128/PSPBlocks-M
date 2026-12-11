@@ -1,0 +1,10 @@
+FROM --platform=linux/arm64 debian:bookworm-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git make gcc g++ build-essential cmake patch autoconf automake bison flex gettext texinfo libtool libgsl-dev libgmp3-dev libmpfr-dev libmpc-dev libusb-dev libreadline-dev libcurl4-openssl-dev libssl-dev libarchive-dev libgpgme-dev zlib1g-dev meson ninja-build pkg-config python3 python3-pip wget xz-utils nodejs npm && rm -rf /var/lib/apt/lists/*
+# Build the official PSP toolchain from source inside ARM64 Debian; first image build is lengthy.
+RUN git clone --depth 1 https://github.com/pspdev/psptoolchain.git /opt/psptoolchain && cd /opt/psptoolchain && ./toolchain.sh
+ENV PATH="/usr/local/pspdev/bin:${PATH}" PSPDEV=/usr/local/pspdev
+WORKDIR /runner
+COPY local-psp-build-server.mjs /runner/local-psp-build-server.mjs
+EXPOSE 8787
+CMD ["node", "/runner/local-psp-build-server.mjs"]

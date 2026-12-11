@@ -1,0 +1,20 @@
+services:
+  psp-build:
+    build:
+      context: .
+      dockerfile: Dockerfile.psp
+    platform: linux/arm64
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      BUILD_HOST: 0.0.0.0
+      BUILD_PORT: 8787
+      BUILD_TOKEN: ${BUILD_TOKEN:?Run setup-local-psp-build.sh first}
+    ports:
+      - "${PSP_BUILD_BIND:-127.0.0.1}:8787:8787"

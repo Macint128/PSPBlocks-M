@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { BLOCK_CATALOG, BLOCK_COLORS, CATEGORIES, createBlock, makeStarterBlocks } from "@/lib/psp/blocks";
 import { generateC } from "@/lib/psp/codegen";
 import { clearCodeDraft, loadBag, loadBlocks, loadCodeDraft, saveBlocks, saveCodeDraft } from "@/lib/psp/project-store";
@@ -56,17 +56,18 @@ export default function StudioScreen() {
   const lines = useMemo(() => previewLines(blocks), [blocks]);
   const visibleBlocks = BLOCK_CATALOG.filter((item) => item.category === category);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let alive = true;
-    Promise.all([loadBlocks(), loadCodeDraft(), loadBag()]).then(([savedBlocks, savedCode, bag]) => {
+    Promise.all([loadBlocks(), loadCodeDraft()]).then(([savedBlocks, savedCode]) => {
       if (!alive) return;
-      if (savedBlocks?.length) setBlocks(savedBlocks);
-      if (savedCode) setCustomSource(savedCode);
-      setSprites(bag);
-      setSelectedSprite(bag[0]?.id ?? null);
+      if (savedBlocks) setBlocks(savedBlocks);
+      setCustomSource(savedCode);
       setLoaded(true);
     });
     return () => { alive = false; };
+  }, []));
+  useEffect(() => {
+    void loadBag().then((bag) => { setSprites(bag); setSelectedSprite(bag[0]?.id ?? null); });
   }, []);
   useEffect(() => { if (loaded) void saveBlocks(blocks); }, [blocks, loaded]);
   useEffect(() => { if (loaded && customSource !== null) void saveCodeDraft(customSource); }, [customSource, loaded]);
@@ -82,7 +83,11 @@ export default function StudioScreen() {
     setCustomSource(null); void clearCodeDraft();
   };
   const removeBlock = (id: string) => { setBlocks((current) => current.filter((item) => item.id !== id)); setCustomSource(null); void clearCodeDraft(); };
-  const updateBlock = (id: string, patch: Partial<CodeBlock>) => setBlocks((current) => current.map((item) => item.id === id ? { ...item, ...patch } as CodeBlock : item));
+  const updateBlock = (id: string, patch: Partial<CodeBlock>) => {
+    setBlocks((current) => current.map((item) => item.id === id ? { ...item, ...patch } as CodeBlock : item));
+    setCustomSource(null);
+    void clearCodeDraft();
+  };
   const onPaletteDrag = (event: any, kind: CodeBlock["kind"]) => { event?.dataTransfer?.setData("application/x-psp-block", kind); event?.dataTransfer?.setData("text/plain", kind); };
   const onWorkspaceDrop = (event: any, index: number) => {
     event?.preventDefault?.();
@@ -114,13 +119,18 @@ export default function StudioScreen() {
             <TextInput value={projectName} onChangeText={setProjectName} style={styles.projectName} accessibilityLabel="프로젝트 이름" />
           </View>
           <View style={styles.actions}>
-            <Pressable accessibilityLabel="파일 메뉴" onPress={() => setMode(mode === "code" ? "blocks" : "code")} style={styles.toolButton}><Ionicons name="document-outline" size={16} color={C.ink} /><Text style={styles.toolLabel}>파일</Text></Pressable>
+            <Pressable accessibilityLabel={mode === "code" ? "블록 보기" : "코드 보기"} onPress={() => setMode(mode === "code" ? "blocks" : "code")} style={styles.toolButton}><Ionicons name="document-outline" size={16} color={C.ink} /><Text style={styles.toolLabel}>{mode === "code" ? "블록 보기" : "코드 보기"}</Text></Pressable>
             <Pressable accessibilityLabel="저장" onPress={() => { void saveBlocks(blocks); if (customSource !== null) void saveCodeDraft(customSource); }} style={[styles.toolButton, styles.saveButton]}><Ionicons name="save-outline" size={16} color="#fff" /><Text style={styles.saveLabel}>저장</Text></Pressable>
             <Pressable accessibilityLabel="실행" onPress={() => setPlaying(true)} style={[styles.toolButton, styles.runButton]}><Ionicons name="play" size={15} color="#fff" /><Text style={styles.saveLabel}>실행</Text></Pressable>
             <Pressable accessibilityLabel="정지" onPress={() => setPlaying(false)} style={[styles.toolButton, styles.stopButton]}><Ionicons name="stop" size={14} color="#fff" /><Text style={styles.saveLabel}>정지</Text></Pressable>
             <Pressable onPress={() => router.push("/(tabs)/build")} style={[styles.toolButton, styles.buildButton]}><Ionicons name="hardware-chip-outline" size={15} color="#fff" /><Text style={styles.saveLabel}>PSP 빌드</Text></Pressable>
             <Pressable onPress={() => void exportSource()} style={styles.exportButton}><Ionicons name="download-outline" size={16} color={C.ink} /><Text style={styles.toolLabel}>내보내기</Text></Pressable>
           </View>
+        </View>
+        <View style={styles.studioTabs}>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: true }} onPress={() => setMode("blocks")} style={[styles.studioTab, styles.studioTabActive]}><Ionicons name="code-slash" size={15} color="#4C97FF" /><Text style={styles.studioTabText}>블록</Text></Pressable>
+          <Pressable accessibilityRole="tab" onPress={() => router.push({ pathname: "/(tabs)/assets", params: { panel: "costumes" } })} style={styles.studioTab}><Ionicons name="color-palette-outline" size={15} color={C.muted} /><Text style={styles.studioTabText}>모양</Text></Pressable>
+          <Pressable accessibilityRole="tab" onPress={() => router.push({ pathname: "/(tabs)/assets", params: { panel: "sounds" } })} style={styles.studioTab}><Ionicons name="musical-notes-outline" size={15} color={C.muted} /><Text style={styles.studioTabText}>소리</Text></Pressable>
         </View>
         <View style={[styles.workspaceLayout, wide && styles.workspaceWide]}>
           <View style={[styles.palettePane, wide && styles.paneWide]}>
@@ -180,7 +190,7 @@ export default function StudioScreen() {
 const inlineStyles = StyleSheet.create({ input: { color: "#fff", backgroundColor: "rgba(0,0,0,0.15)", paddingHorizontal: 8, borderRadius: 12, fontWeight: "800" } });
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.paper }, app: { flex: 1, backgroundColor: C.paper },
-  toolbar: { minHeight: 56, backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  toolbar: { minHeight: 56, backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, studioTabs: { height: 39, flexDirection: "row", backgroundColor: C.white, borderBottomWidth: 1, borderColor: C.line, paddingHorizontal: 9, gap: 3 }, studioTab: { minWidth: 76, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderBottomWidth: 3, borderBottomColor: "transparent" }, studioTabActive: { borderBottomColor: "#4C97FF" }, studioTabText: { color: C.ink, fontSize: 11, fontWeight: "800" },
   brand: { flexDirection: "row", alignItems: "center", gap: 9, flexShrink: 1 }, brandMark: { width: 30, height: 30, backgroundColor: C.ink, alignItems: "center", justifyContent: "center" }, brandP: { color: "#FFD500", fontWeight: "900", fontSize: 19 }, brandName: { color: C.ink, fontWeight: "900", fontSize: 14 }, toolbarDivider: { width: 1, height: 24, backgroundColor: C.line, marginHorizontal: 4 }, projectName: { minWidth: 90, maxWidth: 180, color: C.ink, fontSize: 12, fontWeight: "700", paddingVertical: 6 }, actions: { flexDirection: "row", alignItems: "center", gap: 5 }, toolButton: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.white }, toolLabel: { fontSize: 11, color: C.ink, fontWeight: "700" }, saveButton: { backgroundColor: "#6750A4", borderColor: "#6750A4" }, runButton: { backgroundColor: C.green, borderColor: C.green }, stopButton: { backgroundColor: C.red, borderColor: C.red }, buildButton: { backgroundColor: C.ink, borderColor: C.ink }, saveLabel: { color: C.white, fontSize: 11, fontWeight: "800" }, exportButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7 },
   workspaceLayout: { flex: 1, flexDirection: "column", gap: 1 }, workspaceWide: { flexDirection: "row" }, palettePane: { backgroundColor: C.white, minHeight: 214, borderBottomWidth: 1, borderColor: C.line }, paneWide: { width: 280, minHeight: 0, borderRightWidth: 1, borderBottomWidth: 0 }, paneTitle: { fontSize: 13, fontWeight: "900", color: C.ink }, editorBody: { flex: 1, flexDirection: "row" }, categoryList: { width: 80, borderRightWidth: 1, borderColor: C.line }, categoryItem: { height: 52, alignItems: "center", justifyContent: "center", gap: 3, borderLeftWidth: 3, borderLeftColor: "transparent" }, categoryLabel: { color: C.muted, fontSize: 10, fontWeight: "700" }, categoryLabelActive: { color: C.ink, fontWeight: "900" }, paletteList: { flex: 1, padding: 9 }, paletteBlock: { minHeight: 54, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 9, justifyContent: "center", position: "relative", borderTopLeftRadius: 3, borderTopRightRadius: 12, borderBottomRightRadius: 12, borderBottomLeftRadius: 12 }, puzzleTab: { position: "absolute", top: -3, left: 17, height: 7, width: 24, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.3)" }, paletteBlockText: { color: "#fff", fontSize: 12, fontWeight: "900" }, paletteHelp: { color: "rgba(255,255,255,0.88)", fontSize: 9, marginTop: 2 }, dragHelp: { color: C.muted, fontSize: 9, lineHeight: 14, paddingHorizontal: 3, paddingVertical: 5 },
   canvasPane: { flex: 1, minHeight: 390, backgroundColor: "#FAFBFC", borderBottomWidth: 1, borderColor: C.line }, canvasWide: { minWidth: 400, borderBottomWidth: 0 }, canvasHeader: { minHeight: 52, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: C.white, borderBottomWidth: 1, borderColor: C.line }, canvasSub: { color: C.muted, fontSize: 9, marginTop: 3 }, zoomControls: { flexDirection: "row", alignItems: "center", gap: 7 }, zoomButton: { height: 27, width: 29, alignItems: "center", justifyContent: "center", backgroundColor: "#F0F1F4" }, zoomText: { color: C.ink, fontSize: 17 }, zoomValue: { color: C.muted, fontSize: 10, minWidth: 38, textAlign: "center" }, workspace: { flex: 1, minHeight: 330 }, workspaceContent: { padding: 20, minHeight: 330 }, gridDots: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0.35 }, blockRow: { flexDirection: "row", alignItems: "center", gap: 7, alignSelf: "flex-start", maxWidth: "100%" }, workspaceBlock: { minWidth: 205, maxWidth: 340, minHeight: 46, paddingHorizontal: 15, paddingVertical: 12, justifyContent: "center", borderTopLeftRadius: 3, borderTopRightRadius: 18, borderBottomRightRadius: 14, borderBottomLeftRadius: 14, position: "relative", overflow: "visible" }, puzzleTop: { position: "absolute", top: -3, left: 19, width: 24, height: 8, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.28)" }, puzzleBottom: { position: "absolute", bottom: -3, left: 32, width: 24, height: 7, borderTopLeftRadius: 7, borderTopRightRadius: 7, backgroundColor: "rgba(35,35,52,0.16)" }, workspaceBlockText: { color: "#fff", fontSize: 12, fontWeight: "800" }, inlineEditors: { flexDirection: "row", gap: 6, marginTop: 7 }, smallInput: { backgroundColor: "rgba(255,255,255,0.25)", color: "#fff", minWidth: 42, maxWidth: 100, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, fontSize: 11, fontWeight: "800" }, inlineTextInput: { marginTop: 6, backgroundColor: "rgba(255,255,255,0.24)", color: "#fff", paddingHorizontal: 8, paddingVertical: 5, borderRadius: 11, fontSize: 11 }, blockTools: { flexDirection: "row", gap: 2 }, miniTool: { width: 25, height: 25, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: C.line }, connector: { height: 10, width: 33, borderLeftWidth: 3, borderColor: "#ADB3BF", marginLeft: 32 }, connectorLine: { height: 10, width: 3 }, dropEnd: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginTop: 8, borderWidth: 1, borderStyle: "dashed", borderColor: "#C9CDD5", alignSelf: "flex-start" }, dropRing: { width: 12, height: 12, borderRadius: 8, borderWidth: 2, borderColor: "#9BA2AE" }, dropText: { color: C.muted, fontSize: 10 }, emptyWorkspace: { color: C.muted, fontSize: 11, padding: 12 }, codeInput: { minHeight: 270, padding: 14, color: "#EDF0F7", backgroundColor: "#222536", fontSize: 11, lineHeight: 18, fontFamily: "monospace" }, regenerate: { padding: 10 }, regenerateText: { color: "#6750A4", fontSize: 11, fontWeight: "800" },

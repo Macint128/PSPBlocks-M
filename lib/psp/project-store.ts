@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AssetShape, BagItem, CodeBlock, SaveVariable } from "./types";
+import type { AssetShape, BagItem, CodeBlock, SaveVariable, SoundAsset } from "./types";
 
 const KEYS = {
   blocks: "pspforge:blocks:v1",
@@ -7,6 +7,7 @@ const KEYS = {
   bag: "pspforge:bag:v1",
   variables: "pspforge:save-variables:v1",
   assetDraft: "pspforge:asset-draft:v1",
+  sounds: "pspforge:sounds:v1",
 } as const;
 
 async function readValue<T>(key: string, fallback: T): Promise<T> {
@@ -33,6 +34,8 @@ export const loadSaveVariables = () => readValue<SaveVariable[]>(KEYS.variables,
 export const saveSaveVariables = (items: SaveVariable[]) => writeValue(KEYS.variables, items);
 export const loadAssetDraft = () => readValue<AssetShape[]>(KEYS.assetDraft, []);
 export const saveAssetDraft = (shapes: AssetShape[]) => writeValue(KEYS.assetDraft, shapes);
+export const loadSounds = () => readValue<SoundAsset[]>(KEYS.sounds, []);
+export const saveSounds = (sounds: SoundAsset[]) => writeValue(KEYS.sounds, sounds);
 
 export async function addBagItem(item: BagItem): Promise<BagItem[]> {
   const current = await loadBag();

@@ -21,6 +21,13 @@ export type AssetShape = {
   size: number;
 };
 
+export type SoundAsset = {
+  id: string;
+  name: string;
+  frequency: number;
+  duration: number;
+};
+
 export type BagItem = {
   id: string;
   name: string;
