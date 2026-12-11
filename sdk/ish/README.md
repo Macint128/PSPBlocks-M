@@ -32,6 +32,8 @@ Alpine 3.14의 GPGME 1.15는 pacman 7.1에 부족합니다. `prepare-alpine.sh`�
 
 전체 빌드는 binutils/GDB, GCC C/C++ 두 단계, newlib, pthread-embedded, PSP 패키지 관리 도구, PSPSDK, 추가 PSP 라이브러리, PSPLINK USB 도구와 ebootsigner를 포함합니다. `LOCAL_PACKAGE_BUILD=1`로 PSP 라이브러리도 소스에서 빌드합니다. 공식 `psp-packages/build.sh`가 기본 전체 빌드에서 제외하는 `lua51`, `lua52`, `lua53`, `pocketpy`, `luasocket`은 별도 선택 빌드 대상입니다.
 
+격리된 root 빌드에서는 PSPSDK가 빌드한 `psp-makepkg`에 공식 PSP pacman 패치의 `--asroot` 옵션을 사용합니다. 이 옵션을 생략하면 pacman의 root 안전 차단으로 PSP 패키지 단계가 중단됩니다. 일반 호스트에서 임의로 root 패키지 빌드를 허용하는 설정은 아닙니다.
+
 x86 호스트 컴파일러 래퍼는 i486/no-MMX/no-SSE/no-SSE2 옵션을 사용합니다. 이 옵션은 PSP용 MIPS 컴파일러에 전달하지 않습니다. `PSPDEV_JOBS=1`로 동시 실행 수를 줄일 수 있습니다. iSH 자체에서 소스 전체를 빌드하면 매우 오래 걸릴 수 있으므로 전용 빌드 호스트 사용을 권장합니다.
 
 `verify.sh`는 C/C++를 각각 `-O0`·`-O2`로 컴파일합니다. LTO 오브젝트와 정적 아카이브를 만들고, C++/STL/예외 처리 샘플을 SDK와 링크해 `EBOOT.PBP`를 생성합니다. QEMU와 공식 iSH CLI에서 모두 성공한 검증 기록이 있어야 패키징할 수 있습니다. PSP 프로그램을 iSH에서 실행하는 테스트는 아닙니다.

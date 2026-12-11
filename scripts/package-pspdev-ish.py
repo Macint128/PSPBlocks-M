@@ -6,8 +6,10 @@ Run on a Linux build host (not in the iOS app). Never packages a partial build.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import shutil
+import stat
 import subprocess
 
 REQUIRED_STAGES = ('binutils', 'gcc-stage1', 'newlib', 'pthread', 'gcc-stage2',
@@ -76,6 +78,13 @@ def main():
     (runtime / 'etc/profile.d/pspdev.sh').write_text(
         'export PSPDEV=/usr/local/pspdev\nexport PATH="$PSPDEV/bin:$PATH"\n')
     (runtime / 'root').mkdir(exist_ok=True)
+    (runtime / 'dev').mkdir(exist_ok=True)
+    for name, minor in (('null', 3), ('zero', 5), ('random', 8), ('urandom', 9)):
+        device = runtime / 'dev' / name
+        if device.is_symlink() or (device.exists() and not stat.S_ISCHR(device.stat().st_mode)):
+            device.unlink()
+        if not device.exists():
+            os.mknod(device, stat.S_IFCHR | 0o666, os.makedev(1, minor))
     # The fixed prefix is retained so binutils, GCC specs and PSP package paths agree.
     run('chroot', runtime, '/bin/sh', '-c',
         '. /etc/profile.d/pspdev.sh && psp-gcc --version && '

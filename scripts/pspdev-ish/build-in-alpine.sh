@@ -53,6 +53,11 @@ stage extra ./build-all.sh
 cd /src/pspsdk
 stage sdk ./build-and-install.sh
 cd /src/pspdev
+if [ "$(id -u)" = 0 ] && [ -x "$PSPDEV/bin/psp-makepkg" ]; then
+  # psp-pacman carries the explicit --asroot option for this isolated build.
+  # Without it pacman's safety guard aborts the LOCAL_PACKAGE_BUILD path.
+  sed -i 's/^makepkg "\$@"$/makepkg --asroot "\$@"/' "$PSPDEV/bin/psp-makepkg"
+fi
 stage libraries env LOCAL_PACKAGE_BUILD=1 ./build-all.sh 3
 stage psplinkusb ./build-all.sh 4
 stage ebootsigner ./build-all.sh 5
