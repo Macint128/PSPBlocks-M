@@ -8,6 +8,8 @@ import * as Sharing from "expo-sharing";
 import { analyzeBuildLog } from "@/lib/psp/diagnostics";
 import { generateC } from "@/lib/psp/codegen";
 import { loadBlocks, loadCodeDraft } from "@/lib/psp/project-store";
+import PspNativeRuntimeModule from "@/modules/psp-native-runtime/src/PspNativeRuntimeModule";
+import type { NativeRuntimeStatus } from "@/modules/psp-native-runtime/src/PspNativeRuntime.types";
 
 const DEMO_LOG = "psp-gcc: command not found";
 const SAMPLE_ERRORS = [
@@ -24,6 +26,12 @@ const getSaved = async (key: string): Promise<string> => {
 const save = async (key: string, value: string) => {
   try { if (Platform.OS === "web") globalThis.localStorage?.setItem(key, value); else await SecureStore.setItemAsync(key, value); } catch { /* Storage may be unavailable in preview. */ }
 };
+const unavailableRuntimeStatus = (): NativeRuntimeStatus => ({
+  platform: Platform.OS,
+  nativeBridge: "unavailable",
+  pspdevCompiler: "not_linked",
+  ppssppCore: "not_linked",
+});
 
 export default function BuildScreen() {
   const [runnerUrl, setRunnerUrl] = useState("");
@@ -34,6 +42,13 @@ export default function BuildScreen() {
   const [resultUrl, setResultUrl] = useState("");
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [showCode, setShowCode] = useState(false);
+  const [runtimeStatus] = useState<NativeRuntimeStatus>(() => {
+    try {
+      return PspNativeRuntimeModule?.getRuntimeStatus() ?? unavailableRuntimeStatus();
+    } catch {
+      return unavailableRuntimeStatus();
+    }
+  });
   const diagnostic = useMemo(() => analyzeBuildLog(log), [log]);
   useEffect(() => { void Promise.all([getSaved(URL_KEY), getSaved(TOKEN_KEY)]).then(([url, savedToken]) => { setRunnerUrl(url); setToken(savedToken); }); }, []);
   useFocusEffect(useCallback(() => {
@@ -75,8 +90,16 @@ export default function BuildScreen() {
         if (!directory) throw new Error("기기에 임시 파일을 저장할 수 없습니다.");
         const file = await FileSystem.downloadAsync(resultUrl, `${directory}EBOOT.PBP`, { headers: { authorization: `Bearer ${token.trim()}` } });
         if (file.status < 200 || file.status >= 300) throw new Error(`다운로드 실패 (HTTP ${file.status})`);
-        if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: "application/octet-stream", dialogTitle: "EBOOT.PBP 저장 또는 공유" });
-        else setLog((current) => `${current}\nEBOOT.PBP가 기기에 저장되었습니다: ${file.uri}`);
+        let shareUri = file.uri;
+        if (Platform.OS === "ios" && PspNativeRuntimeModule) {
+          const staged = await PspNativeRuntimeModule.stagePbp(file.uri);
+          shareUri = staged.uri;
+          setLog((current) => `${current}\nPBP 헤더 검증 및 앱 내부 보관 완료: ${staged.fileName}`);
+        } else if (Platform.OS === "ios") {
+          setLog((current) => `${current}\n네이티브 브리지가 없는 실행 환경입니다. PBP를 기존 파일 공유 경로로 전달합니다.`);
+        }
+        if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(shareUri, { mimeType: "application/octet-stream", dialogTitle: "EBOOT.PBP 저장 또는 공유" });
+        else setLog((current) => `${current}\nEBOOT.PBP가 기기에 저장되었습니다: ${shareUri}`);
       }
     } catch (e) { setLog((current) => `${current}\n${e instanceof Error ? e.message : String(e)}`); }
   };
@@ -86,7 +109,7 @@ export default function BuildScreen() {
       <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
         <View style={styles.header}><View><Text style={styles.kicker}>BUILD & DEBUG</Text><Text style={styles.title}>PSP 빌드</Text></View><View style={styles.headerMark}><Text style={styles.headerMarkText}>⌘</Text></View></View>
         <Text style={styles.subtitle}>러너를 한 번 연결하면 버튼 하나로 컴파일해요.</Text>
-        <View style={styles.statusCard}><View style={styles.statusTop}><View style={styles.statusDot} /><Text style={styles.statusTitle}>로컬 PSPDEV 러너</Text></View><Text style={styles.statusBody}>빌드 전 Debian ARM64 컴퓨터에서 scripts/setup-local-psp-build.sh를 실행하세요. 최초 도구체인 빌드는 오래 걸릴 수 있습니다. 실제 빌드가 성공한 경우에만 EBOOT.PBP 결과를 표시합니다.</Text><View style={styles.tagRow}><Text style={styles.tag}>ARM64 호스트</Text><Text style={styles.tag}>로컬 Docker</Text><Text style={styles.tag}>토큰 보호</Text></View></View>
+        <View style={styles.statusCard}><View style={styles.statusTop}><View style={styles.statusDot} /><Text style={styles.statusTitle}>기기 내 PSP 런타임 PoC</Text></View><Text style={styles.statusBody}>iOS 네이티브 브리지는 PBP 파일을 검사해 앱 내부 라이브러리에 보관합니다. PSPDEV 컴파일러와 PPSSPP 코어는 아직 연결되지 않았으므로, 아래 빌드는 현재 Debian ARM64 러너를 사용합니다.</Text><View style={styles.tagRow}><Text style={styles.tag}>브리지 {runtimeStatus.nativeBridge === "ready" ? "연결됨" : "미연결"}</Text><Text style={styles.tag}>PSPDEV 미연결</Text><Text style={styles.tag}>PPSSPP 미연결</Text></View></View>
         <View style={styles.configCard}><Text style={styles.sectionTitle}>러너 연결</Text><Text style={styles.fieldLabel}>러너 주소</Text><TextInput value={runnerUrl} onChangeText={setRunnerUrl} onBlur={() => void save(URL_KEY, runnerUrl.trim())} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="http://192.168.1.20:8787" placeholderTextColor="#898899" style={styles.field} /><Text style={styles.fieldLabel}>러너 토큰</Text><TextInput value={token} onChangeText={setToken} onBlur={() => void save(TOKEN_KEY, token.trim())} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="setup 스크립트가 출력한 토큰" placeholderTextColor="#898899" style={styles.field} /><Text style={styles.smallHelp}>같은 컴퓨터에서는 http://127.0.0.1:8787. 휴대전화는 같은 LAN에서 호스트의 LAN 주소를 입력하세요. LAN 공개는 setup 문서의 보안 주의사항을 확인하세요.</Text></View>
         <View style={styles.consoleCard}><View style={styles.consoleHeader}><View style={styles.consoleTitleRow}><View style={styles.consoleLed} /><Text style={styles.consoleTitle}>BUILD CONSOLE</Text></View><Text style={styles.demoBadge}>LOCAL RUNNER</Text></View>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}><View><Text style={styles.fieldLabel}>현재 프로젝트 소스</Text><Text style={styles.smallHelp}>블록 또는 저장된 C 초안에서 자동으로 불러옵니다 · {source.length.toLocaleString()}자</Text></View><Pressable onPress={() => setShowCode((value) => !value)} accessibilityLabel={showCode ? "코드 숨기기" : "코드 보기"} style={styles.demoButton}><Text style={styles.demoButtonText}>{showCode ? "코드 숨기기" : "코드 보기"}</Text></Pressable></View>
