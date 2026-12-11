@@ -29,10 +29,10 @@ export default function TabLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: "스튜디오", tabBarIcon: ({ color, size }) => <Ionicons name="code-slash" size={size} color={typeof color === "string" ? color : INK} /> }} />
-      <Tabs.Screen name="agent" options={{ title: "AI", tabBarIcon: ({ color, size }) => <Ionicons name="sparkles-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
-      <Tabs.Screen name="assets" options={{ title: "에셋", tabBarIcon: ({ color, size }) => <Ionicons name="color-palette-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
-      <Tabs.Screen name="bag" options={{ title: "가방", tabBarIcon: ({ color, size }) => <Ionicons name="briefcase-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
-      <Tabs.Screen name="build" options={{ title: "빌드", tabBarIcon: ({ color, size }) => <Ionicons name="terminal-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
+      <Tabs.Screen name="agent" options={{ href: null, title: "AI", tabBarIcon: ({ color, size }) => <Ionicons name="sparkles-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
+      <Tabs.Screen name="assets" options={{ href: null, title: "에셋", tabBarIcon: ({ color, size }) => <Ionicons name="color-palette-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
+      <Tabs.Screen name="bag" options={{ href: null, title: "가방", tabBarIcon: ({ color, size }) => <Ionicons name="briefcase-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
+      <Tabs.Screen name="build" options={{ href: null, title: "빌드", tabBarIcon: ({ color, size }) => <Ionicons name="terminal-outline" size={size} color={typeof color === "string" ? color : INK} /> }} />
     </Tabs>
   );
 }
