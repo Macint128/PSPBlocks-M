@@ -1,254 +1,188 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BlockCard } from "@/components/psp/BlockCard";
-import { BLOCK_CATALOG, CATEGORIES, createBlock, makeStarterBlocks } from "@/lib/psp/blocks";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { BLOCK_CATALOG, BLOCK_COLORS, CATEGORIES, createBlock, makeStarterBlocks } from "@/lib/psp/blocks";
 import { generateC } from "@/lib/psp/codegen";
-import { clearCodeDraft, loadBlocks, loadCodeDraft, saveBlocks, saveCodeDraft } from "@/lib/psp/project-store";
-import type { BlockCategory, CodeBlock } from "@/lib/psp/types";
+import { clearCodeDraft, loadBag, loadBlocks, loadCodeDraft, saveBlocks, saveCodeDraft } from "@/lib/psp/project-store";
+import type { BagItem, BlockCategory, CodeBlock } from "@/lib/psp/types";
 
-const C = {
-  ink: "#202034",
-  muted: "#77778A",
-  paper: "#F6F5F0",
-  white: "#FFFFFF",
-  line: "#E8E6DF",
-  red: "#F05A68",
-  blue: "#4C97FF",
-  mint: "#59C059",
-};
+const C = { ink: "#292D3A", paper: "#F4F5F7", line: "#D9DCE3", muted: "#737987", blue: "#4C97FF", green: "#59C059", red: "#F05A68", white: "#FFFFFF" };
+const categoryColors: Record<BlockCategory, string> = { 시작: "#FFD500", 변수: "#F05A68", 외형: "#9966FF", 반복: "#FFAB19" };
+const CATEGORY_ICONS: Record<BlockCategory, keyof typeof Ionicons.glyphMap> = { 시작: "flag", 변수: "ellipse", 외형: "eye", 반복: "repeat" };
+type DragProps = { draggable?: boolean; onDragStart?: (event: any) => void; onDragOver?: (event: any) => void; onDrop?: (event: any) => void };
+const dragProps = (props: DragProps) => Platform.OS === "web" ? props as any : {};
+
+function blockText(block: CodeBlock): string {
+  switch (block.kind) {
+    case "start": return "초록 깃발을 클릭했을 때";
+    case "variable": return <>{"변수 "}<Text style={inlineStyles.input}>{block.name}</Text>{" 을(를) "}<Text style={inlineStyles.input}>{String(block.value)}</Text>{"(으)로 정하기"}</> as unknown as string;
+    case "pointer": return `포인터 ${block.name} → ${block.target}`;
+    case "print": return `화면에 “${block.text}” 말하기`;
+    case "repeat": return <>{" "}<Text style={inlineStyles.input}>{String(block.count)}</Text>{" 번 반복하기"}</> as unknown as string;
+    case "structure": return `${block.name} 구조체 만들기 · ${block.fields.join(", ")}`;
+  }
+}
+
+function previewLines(blocks: CodeBlock[]): string[] {
+  const lines: string[] = [];
+  for (const block of blocks) {
+    if (block.kind === "print") lines.push(block.text);
+    if (block.kind === "variable") lines.push(`${block.name} = ${block.value}`);
+    if (block.kind === "pointer") lines.push(`${block.name} → ${block.target}`);
+    if (block.kind === "repeat") for (let i = 0; i < Math.max(1, Math.min(5, block.count)); i++) lines.push(`반복 ${i + 1}`);
+    if (block.kind === "structure") lines.push(`${block.name} { ${block.fields.join(", ")} }`);
+  }
+  return lines.slice(0, 5);
+}
 
 export default function StudioScreen() {
+  const { width } = useWindowDimensions();
+  const router = useRouter();
+  const wide = width >= 1080;
   const [blocks, setBlocks] = useState<CodeBlock[]>(makeStarterBlocks());
-  const [category, setCategory] = useState<BlockCategory>("변수");
+  const [category, setCategory] = useState<BlockCategory>("시작");
   const [mode, setMode] = useState<"blocks" | "code">("blocks");
   const [customSource, setCustomSource] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [codeStatus, setCodeStatus] = useState("");
+  const [projectName, setProjectName] = useState("나의 PSP 게임");
+  const [playing, setPlaying] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [sprites, setSprites] = useState<BagItem[]>([]);
+  const [selectedSprite, setSelectedSprite] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"속성" | "코스튬" | "사운드" | "변수">("속성");
   const generatedC = useMemo(() => generateC(blocks), [blocks]);
+  const lines = useMemo(() => previewLines(blocks), [blocks]);
+  const visibleBlocks = BLOCK_CATALOG.filter((item) => item.category === category);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([loadBlocks(), loadCodeDraft()]).then(([savedBlocks, savedCode]) => {
+    Promise.all([loadBlocks(), loadCodeDraft(), loadBag()]).then(([savedBlocks, savedCode, bag]) => {
       if (!alive) return;
       if (savedBlocks?.length) setBlocks(savedBlocks);
       if (savedCode) setCustomSource(savedCode);
+      setSprites(bag);
+      setSelectedSprite(bag[0]?.id ?? null);
       setLoaded(true);
     });
     return () => { alive = false; };
   }, []);
+  useEffect(() => { if (loaded) void saveBlocks(blocks); }, [blocks, loaded]);
+  useEffect(() => { if (loaded && customSource !== null) void saveCodeDraft(customSource); }, [customSource, loaded]);
 
-  useEffect(() => {
-    if (loaded) void saveBlocks(blocks);
-  }, [blocks, loaded]);
-
-  useEffect(() => {
-    if (loaded && customSource !== null) void saveCodeDraft(customSource);
-  }, [customSource, loaded]);
-
-  const addBlock = (kind: CodeBlock["kind"]) => {
+  const addBlock = (kind: CodeBlock["kind"], at = blocks.length) => {
     const block = createBlock(kind);
-    setBlocks((current) => [...current, block]);
-    setCustomSource(null);
-    setCodeStatus("");
-    void clearCodeDraft();
+    setBlocks((current) => { const next = [...current]; next.splice(Math.max(0, Math.min(at, next.length)), 0, block); return next; });
+    setCustomSource(null); void clearCodeDraft();
   };
-
-  const removeBlock = (id: string) => {
-    setBlocks((current) => current.filter((block) => block.id !== id));
-    setCustomSource(null);
-    setCodeStatus("");
-    void clearCodeDraft();
+  const moveBlock = (from: number, to: number) => {
+    if (from === to || from < 0 || from >= blocks.length) return;
+    setBlocks((current) => { const next = [...current]; const [item] = next.splice(from, 1); next.splice(Math.max(0, Math.min(to, next.length)), 0, item); return next; });
+    setCustomSource(null); void clearCodeDraft();
   };
-
-  const source = customSource ?? generatedC;
-  const visibleBlocks = BLOCK_CATALOG.filter((item) => item.category === category);
+  const removeBlock = (id: string) => { setBlocks((current) => current.filter((item) => item.id !== id)); setCustomSource(null); void clearCodeDraft(); };
+  const updateBlock = (id: string, patch: Partial<CodeBlock>) => setBlocks((current) => current.map((item) => item.id === id ? { ...item, ...patch } as CodeBlock : item));
+  const onPaletteDrag = (event: any, kind: CodeBlock["kind"]) => { event?.dataTransfer?.setData("application/x-psp-block", kind); event?.dataTransfer?.setData("text/plain", kind); };
+  const onWorkspaceDrop = (event: any, index: number) => {
+    event?.preventDefault?.();
+    const kind = event?.dataTransfer?.getData("application/x-psp-block") || event?.dataTransfer?.getData("text/plain");
+    const from = Number(event?.dataTransfer?.getData("application/x-psp-index"));
+    if (kind && BLOCK_CATALOG.some((item) => item.kind === kind)) addBlock(kind as CodeBlock["kind"], index);
+    else if (Number.isInteger(from)) moveBlock(from, index);
+  };
+  const startDrag = (event: any, index: number) => event?.dataTransfer?.setData("application/x-psp-index", String(index));
+  const exportSource = async () => {
+    const source = customSource ?? generatedC;
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const url = URL.createObjectURL(new Blob([source], { type: "text/x-c;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "main.c";
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    await Share.share({ title: "main.c", message: source });
+  };
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
-        <View style={styles.topLine}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandMark}><Text style={styles.brandP}>P</Text></View>
-            <View>
-              <Text style={styles.eyebrow}>POCKET DEV LAB</Text>
-              <Text style={styles.brandName}>PSP 스튜디오</Text>
-            </View>
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <View style={styles.app}>
+        <View style={styles.toolbar}>
+          <View style={styles.brand}><View style={styles.brandMark}><Text style={styles.brandP}>P</Text></View><Text style={styles.brandName}>PSP Game Maker</Text><View style={styles.toolbarDivider} />
+            <TextInput value={projectName} onChangeText={setProjectName} style={styles.projectName} accessibilityLabel="프로젝트 이름" />
           </View>
-          <View style={styles.savePill}><View style={styles.saveDot} /><Text style={styles.saveText}>기기에 저장</Text></View>
-        </View>
-
-        <View style={styles.hero}>
-          <View style={styles.heroGlow} />
-          <View style={styles.heroTop}><Text style={styles.heroKicker}>HOME BREW · 초보 모드</Text><Text style={styles.heroIcon}>◈</Text></View>
-          <Text style={styles.heroTitle}>블록으로 시작,{"\n"}C 코드로 완성.</Text>
-          <Text style={styles.heroSub}>색 블록을 조립하면 PSP용 C 코드가 함께 만들어져요.</Text>
-          <View style={styles.heroMeta}><View style={styles.fileTag}><Text style={styles.fileTagText}>main.c</Text></View><Text style={styles.heroMetaText}> · 저장된 프로젝트</Text></View>
-        </View>
-
-        <View style={styles.sectionHeader}>
-          <View><Text style={styles.sectionTitle}>코딩 작업대</Text><Text style={styles.sectionSub}>블록 모양 안에 C의 원리가 있어요</Text></View>
-          <View style={styles.modeSwitch}>
-            <Pressable onPress={() => setMode("blocks")} style={[styles.modeButton, mode === "blocks" && styles.modeButtonActive]}><Text style={[styles.modeText, mode === "blocks" && styles.modeTextActive]}>블록</Text></Pressable>
-            <Pressable onPress={() => setMode("code")} style={[styles.modeButton, mode === "code" && styles.modeButtonActive]}><Text style={[styles.modeText, mode === "code" && styles.modeTextActive]}>C 코드</Text></Pressable>
+          <View style={styles.actions}>
+            <Pressable accessibilityLabel="파일 메뉴" onPress={() => setMode(mode === "code" ? "blocks" : "code")} style={styles.toolButton}><Ionicons name="document-outline" size={16} color={C.ink} /><Text style={styles.toolLabel}>파일</Text></Pressable>
+            <Pressable accessibilityLabel="저장" onPress={() => { void saveBlocks(blocks); if (customSource !== null) void saveCodeDraft(customSource); }} style={[styles.toolButton, styles.saveButton]}><Ionicons name="save-outline" size={16} color="#fff" /><Text style={styles.saveLabel}>저장</Text></Pressable>
+            <Pressable accessibilityLabel="실행" onPress={() => setPlaying(true)} style={[styles.toolButton, styles.runButton]}><Ionicons name="play" size={15} color="#fff" /><Text style={styles.saveLabel}>실행</Text></Pressable>
+            <Pressable accessibilityLabel="정지" onPress={() => setPlaying(false)} style={[styles.toolButton, styles.stopButton]}><Ionicons name="stop" size={14} color="#fff" /><Text style={styles.saveLabel}>정지</Text></Pressable>
+            <Pressable onPress={() => router.push("/(tabs)/build")} style={[styles.toolButton, styles.buildButton]}><Ionicons name="hardware-chip-outline" size={15} color="#fff" /><Text style={styles.saveLabel}>PSP 빌드</Text></Pressable>
+            <Pressable onPress={() => void exportSource()} style={styles.exportButton}><Ionicons name="download-outline" size={16} color={C.ink} /><Text style={styles.toolLabel}>내보내기</Text></Pressable>
           </View>
         </View>
+        <View style={[styles.workspaceLayout, wide && styles.workspaceWide]}>
+          <View style={[styles.palettePane, wide && styles.paneWide]}>
+            <Text style={styles.paneTitle}>블록</Text>
+            <View style={styles.editorBody}>
+              <ScrollView style={styles.categoryList} showsVerticalScrollIndicator={false}>
+                {CATEGORIES.map((item) => <Pressable key={item} onPress={() => setCategory(item)} style={[styles.categoryItem, category === item && { backgroundColor: categoryColors[item] }]}><Ionicons name={CATEGORY_ICONS[item]} size={16} color={category === item ? C.ink : categoryColors[item]} /><Text style={[styles.categoryLabel, category === item && styles.categoryLabelActive]}>{item}</Text></Pressable>)}
+              </ScrollView>
+              <ScrollView style={styles.paletteList} contentContainerStyle={{ paddingBottom: 14 }}>
+                {visibleBlocks.map((item) => <Pressable key={item.kind} onPress={() => addBlock(item.kind)} {...dragProps({ draggable: true, onDragStart: (event: any) => onPaletteDrag(event, item.kind) })} style={[styles.paletteBlock, { backgroundColor: item.color }]}><View style={styles.puzzleTab} /><Text style={styles.paletteBlockText}>{item.title}</Text><Text style={styles.paletteHelp}>{item.description}</Text></Pressable>)}
+                <Text style={styles.dragHelp}>{Platform.OS === "web" ? "블록을 작업 공간으로 끌어 놓으세요." : "블록을 눌러 추가하고, 화살표로 순서를 바꾸세요."}</Text>
+              </ScrollView>
+            </View>
+          </View>
 
-        {mode === "blocks" ? (
-          <View style={styles.workCard}>
-            <View style={styles.workCardTop}>
-              <View><Text style={styles.workTitle}>내 PSP 프로그램</Text><Text style={styles.workHint}>블록을 탭해 작업대에 추가해요</Text></View>
-              <View style={styles.cBadge}><Text style={styles.cBadgeText}>C</Text></View>
-            </View>
-            <View style={styles.categoryRow}>
-              {CATEGORIES.map((item) => <Pressable key={item} onPress={() => setCategory(item)} style={[styles.categoryChip, category === item && styles.categoryChipActive]}><Text style={[styles.categoryText, category === item && styles.categoryTextActive]}>{item}</Text></Pressable>)}
-            </View>
-            <View style={styles.catalogArea}>
-              {visibleBlocks.map((item) => (
-                <Pressable key={item.kind} onPress={() => addBlock(item.kind)} style={styles.catalogItem}>
-                  <View style={[styles.catalogSwatch, { backgroundColor: item.color }]} />
-                  <View style={styles.catalogCopy}><Text style={styles.catalogTitle}>{item.title}</Text><Text style={styles.catalogDescription}>{item.description}</Text></View>
-                  <Text style={styles.catalogPlus}>＋</Text>
-                </Pressable>
-              ))}
-              {category === "반복" && <Text style={styles.categoryFootnote}>구조체 만들기는 여러 값을 묶어 쓰는 C 도구예요.</Text>}
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.stackHeader}><Text style={styles.stackTitle}>내 블록 스택</Text><Text style={styles.stackCount}>{blocks.length} blocks</Text></View>
-            <View style={styles.stack}>
-              {blocks.map((block) => {
-                return (
-                  <View key={block.id}>
-                    <View style={styles.blockRow}>
-                      <View style={styles.blockGrow}><BlockCard block={block} compact /></View>
-                      <Pressable accessibilityLabel="블록 삭제" onPress={() => removeBlock(block.id)} style={styles.removeBlock}><Text style={styles.removeBlockText}>×</Text></Pressable>
-                    </View>
-                    {block.kind === "variable" && blocks.some((candidate) => candidate.kind === "pointer" && candidate.target === block.name) && <View style={styles.variableLink}><View style={styles.variableWire} /><Text style={styles.variableLinkText}>포인터가 {block.name} 주소를 가리켜요</Text></View>}
+          <View style={[styles.canvasPane, wide && styles.canvasWide]}>
+            <View style={styles.canvasHeader}><View><Text style={styles.paneTitle}>작업 공간</Text><Text style={styles.canvasSub}>블록을 끌어 연결하고 프로그램을 구성하세요</Text></View><View style={styles.zoomControls}><Pressable accessibilityLabel="축소" onPress={() => setZoom((value) => Math.max(0.7, Math.round((value - 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>−</Text></Pressable><Text style={styles.zoomValue}>{Math.round(zoom * 100)}%</Text><Pressable accessibilityLabel="확대" onPress={() => setZoom((value) => Math.min(1.5, Math.round((value + 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>＋</Text></Pressable></View></View>
+            {mode === "blocks" ? <ScrollView style={styles.workspace} contentContainerStyle={styles.workspaceContent}>
+              <View style={styles.gridDots} pointerEvents="none" />
+              {blocks.map((block, index) => <View key={block.id} {...dragProps({ onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, index) })}>
+                {index > 0 && <View style={styles.connector}><View style={[styles.connectorLine, { backgroundColor: BLOCK_COLORS[block.kind] }]} /></View>}
+                <View style={[styles.blockRow, { transform: [{ scale: zoom }] }]} {...dragProps({ draggable: true, onDragStart: (event: any) => startDrag(event, index), onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, index) })}>
+                  <View style={[styles.workspaceBlock, { backgroundColor: BLOCK_COLORS[block.kind] }]}><View style={styles.puzzleTop} /><Text style={styles.workspaceBlockText}>{blockText(block) as any}</Text>
+                    {block.kind === "variable" && <View style={styles.inlineEditors}><TextInput value={block.name} onChangeText={(name) => updateBlock(block.id, { name } as Partial<CodeBlock>)} style={styles.smallInput} /><TextInput value={String(block.value)} keyboardType="numeric" onChangeText={(value) => updateBlock(block.id, { value: Number(value) || 0 } as Partial<CodeBlock>)} style={styles.smallInput} /></View>}
+                    {block.kind === "print" && <TextInput value={block.text} onChangeText={(text) => updateBlock(block.id, { text } as Partial<CodeBlock>)} style={styles.inlineTextInput} />}
+                    {block.kind === "repeat" && <TextInput value={String(block.count)} keyboardType="numeric" onChangeText={(value) => updateBlock(block.id, { count: Number(value) || 1 } as Partial<CodeBlock>)} style={styles.smallInput} />}
+                    <View style={styles.puzzleBottom} />
                   </View>
-                );
-              })}
-              {blocks.length === 0 && <Text style={styles.emptyStack}>왼쪽 블록을 탭해 첫 명령을 추가해 보세요.</Text>}
-            </View>
-            <View style={styles.tutorNote}><Text style={styles.tutorIcon}>✦</Text><Text style={styles.tutorText}>빨간 선은 포인터가 변수를 가리키는 연결이에요.</Text></View>
+                  <View style={styles.blockTools}><Pressable accessibilityLabel="위로 이동" onPress={() => moveBlock(index, index - 1)} style={styles.miniTool}><Ionicons name="chevron-up" size={15} color={C.muted} /></Pressable><Pressable accessibilityLabel="아래로 이동" onPress={() => moveBlock(index, index + 1)} style={styles.miniTool}><Ionicons name="chevron-down" size={15} color={C.muted} /></Pressable><Pressable accessibilityLabel="블록 삭제" onPress={() => removeBlock(block.id)} style={styles.miniTool}><Ionicons name="close" size={15} color={C.muted} /></Pressable></View>
+                </View>
+              </View>)}
+              <View {...dragProps({ onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, blocks.length) })} style={styles.dropEnd}><View style={styles.dropRing} /><Text style={styles.dropText}>{blocks.length ? "여기에 블록을 놓으세요" : "블록 팔레트에서 블록을 끌어 놓으세요"}</Text></View>
+              {blocks.length === 0 && Platform.OS !== "web" && <Text style={styles.emptyWorkspace}>왼쪽 목록을 눌러 첫 블록을 추가하세요.</Text>}
+            </ScrollView> : <ScrollView style={styles.workspace}><TextInput value={customSource ?? generatedC} onChangeText={setCustomSource} multiline autoCapitalize="none" autoCorrect={false} spellCheck={false} style={styles.codeInput} textAlignVertical="top" /><Pressable onPress={() => { setCustomSource(null); void clearCodeDraft(); }} style={styles.regenerate}><Text style={styles.regenerateText}>블록에서 코드 다시 생성</Text></Pressable></ScrollView>}
           </View>
-        ) : (
-          <View style={styles.codeCard}>
-            <View style={styles.codeHeader}><View><Text style={styles.workTitle}>생성된 C 코드</Text><Text style={styles.workHint}>블록에서 만든 C · 직접 편집 가능</Text></View><View style={styles.cBadge}><Text style={styles.cBadgeText}>C</Text></View></View>
-            <Text style={styles.codeNotice}>코드를 직접 수정한 뒤 블록을 바꾸면 블록 기준으로 다시 생성돼요.</Text>
-            <View style={styles.codeEditorWrap}>
-              <TextInput
-                value={source}
-                onChangeText={setCustomSource}
-                multiline
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                selectionColor={C.red}
-                style={styles.codeEditor}
-                textAlignVertical="top"
-                accessibilityLabel="C 코드 편집기"
-              />
-            </View>
-            <Pressable onPress={() => { setCustomSource(null); void clearCodeDraft(); setCodeStatus("블록 스택에서 C 코드를 다시 생성했어요."); }} style={styles.regenerateButton}><Text style={styles.regenerateText}>블록에서 다시 생성</Text></Pressable>
-            {codeStatus ? <Text style={styles.workHint}>{codeStatus}</Text> : null}
-          </View>
-        )}
 
-        <View style={styles.tipCard}>
-          <View style={styles.tipIcon}><Text style={styles.tipIconText}>?</Text></View>
-          <View style={styles.tipCopy}><Text style={styles.tipTitle}>오늘의 C 한입</Text><Text style={styles.tipBody}>포인터는 값이 아니라 변수의 “주소”를 담아요. 빨간 연결선이 가리키는 관계를 살펴보세요.</Text></View>
+          <View style={[styles.stagePane, wide && styles.paneWide]}>
+            <View style={styles.stageTitleRow}><Text style={styles.paneTitle}>스테이지</Text><Text style={styles.resolution}>480 × 272</Text></View>
+            <View style={styles.stage}>
+              <View style={styles.stageTop}><Text style={styles.stageGameName}>PSP GAME PREVIEW</Text><View style={[styles.liveDot, playing && styles.liveOn]} /></View>
+              <View style={styles.stageContent}>{playing ? lines.length ? lines.map((line, index) => <Text key={`${index}-${line}`} numberOfLines={1} style={styles.stageOutput}>{line}</Text>) : <Text style={styles.stageOutput}>프로그램 실행 중</Text> : <><Text style={styles.stageLogo}>PSP</Text><Text style={styles.stageHint}>실행 버튼을 눌러 미리보기</Text></>}</View>
+              <View style={styles.stageFooter}><Text style={styles.stageFooterText}>480 × 272 · 16:9</Text><Text style={styles.stageFooterText}>{playing ? "RUNNING" : "STOPPED"}</Text></View>
+            </View>
+            <View style={styles.spriteHeader}><Text style={styles.paneTitle}>스프라이트</Text><Pressable onPress={() => router.push("/(tabs)/assets")} style={styles.addSprite}><Text style={styles.addSpriteText}>＋ 추가</Text></Pressable></View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.spriteStrip}>
+              {sprites.length ? sprites.map((sprite) => <Pressable key={sprite.id} onPress={() => setSelectedSprite(sprite.id)} style={[styles.spriteItem, selectedSprite === sprite.id && styles.spriteSelected]}><View style={[styles.spriteThumb, { backgroundColor: sprite.color }]} /><Text numberOfLines={1} style={styles.spriteName}>{sprite.name}</Text></Pressable>) : <Pressable onPress={() => router.push("/(tabs)/assets")} style={styles.emptySprite}><Text style={styles.emptySpriteText}>＋ 스프라이트 만들기</Text></Pressable>}
+            </ScrollView>
+            <View style={styles.propertyTabs}>{(["속성", "코스튬", "사운드", "변수"] as const).map((item) => <Pressable key={item} onPress={() => setPanel(item)} style={[styles.propertyTab, panel === item && styles.propertyTabActive]}><Text style={[styles.propertyTabText, panel === item && styles.propertyTabTextActive]}>{item}</Text></Pressable>)}</View>
+            <View style={styles.propertyBody}><Text style={styles.propertyText}>{panel === "속성" ? `선택: ${sprites.find((sprite) => sprite.id === selectedSprite)?.name ?? "기본 스테이지"}    x 0    y 0` : panel === "변수" ? "변수 및 리스트는 가방 탭에서 관리합니다." : `${panel} 편집은 에셋 탭에서 관리합니다.`}</Text><Pressable onPress={() => router.push(panel === "변수" ? "/(tabs)/bag" : "/(tabs)/assets")}><Text style={styles.propertyLink}>열기 →</Text></Pressable></View>
+          </View>
         </View>
-        <View style={styles.bottomSpacer} />
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
 
+const inlineStyles = StyleSheet.create({ input: { color: "#fff", backgroundColor: "rgba(0,0,0,0.15)", paddingHorizontal: 8, borderRadius: 12, fontWeight: "800" } });
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.paper },
-  page: { paddingHorizontal: 19, paddingTop: 8, paddingBottom: 20 },
-  topLine: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 17 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  brandMark: { width: 38, height: 38, borderRadius: 12, backgroundColor: C.ink, alignItems: "center", justifyContent: "center" },
-  brandP: { color: C.red, fontSize: 23, fontWeight: "900", lineHeight: 26 },
-  eyebrow: { color: C.muted, fontSize: 9, letterSpacing: 1.5, fontWeight: "800" },
-  brandName: { color: C.ink, fontSize: 16, fontWeight: "900", marginTop: 1 },
-  savePill: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 7, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#E9F5E8" },
-  saveDot: { width: 6, height: 6, borderRadius: 4, backgroundColor: C.mint },
-  saveText: { color: "#317B32", fontSize: 10, fontWeight: "800" },
-  hero: { backgroundColor: C.ink, borderRadius: 24, padding: 20, overflow: "hidden", marginBottom: 23, minHeight: 190 },
-  heroGlow: { position: "absolute", width: 190, height: 190, right: -75, top: 24, borderRadius: 100, backgroundColor: "#34344D" },
-  heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  heroKicker: { color: "#A5A5B8", fontSize: 9, letterSpacing: 1.1, fontWeight: "800" },
-  heroIcon: { color: "#F7C843", fontSize: 25, fontWeight: "800" },
-  heroTitle: { color: "#FFFDF5", fontSize: 27, lineHeight: 31, letterSpacing: -0.8, fontWeight: "900", marginTop: 12 },
-  heroSub: { color: "#C4C4D0", fontSize: 12, lineHeight: 18, marginTop: 8, maxWidth: 280 },
-  heroMeta: { flexDirection: "row", alignItems: "center", marginTop: 12 },
-  fileTag: { backgroundColor: "#333348", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
-  fileTagText: { color: "#FFFFFF", fontSize: 10, fontFamily: "monospace", fontWeight: "700" },
-  heroMetaText: { color: "#A5A5B8", fontSize: 10 },
-  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 11 },
-  sectionTitle: { color: C.ink, fontSize: 18, fontWeight: "900", letterSpacing: -0.3 },
-  sectionSub: { color: C.muted, fontSize: 11, marginTop: 2 },
-  modeSwitch: { backgroundColor: "#E9E8E2", borderRadius: 11, padding: 3, flexDirection: "row" },
-  modeButton: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 },
-  modeButtonActive: { backgroundColor: C.white },
-  modeText: { color: C.muted, fontSize: 10, fontWeight: "800" },
-  modeTextActive: { color: C.ink },
-  workCard: { backgroundColor: C.white, borderRadius: 22, padding: 16, borderWidth: 1, borderColor: C.line },
-  workCardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  workTitle: { color: C.ink, fontSize: 15, fontWeight: "900" },
-  workHint: { color: C.muted, fontSize: 10, marginTop: 3 },
-  cBadge: { width: 32, height: 32, borderRadius: 10, backgroundColor: "#F1EDFF", alignItems: "center", justifyContent: "center" },
-  cBadgeText: { color: "#7650D8", fontSize: 15, fontWeight: "900", fontFamily: "monospace" },
-  categoryRow: { flexDirection: "row", gap: 7, marginTop: 15, marginBottom: 8 },
-  categoryChip: { backgroundColor: "#F2F1EC", borderRadius: 15, paddingHorizontal: 11, paddingVertical: 7 },
-  categoryChipActive: { backgroundColor: C.ink },
-  categoryText: { color: C.muted, fontSize: 10, fontWeight: "800" },
-  categoryTextActive: { color: C.white },
-  catalogArea: { backgroundColor: "#FAF9F6", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
-  catalogItem: { minHeight: 53, borderBottomWidth: 1, borderBottomColor: "#EFEEE8", flexDirection: "row", alignItems: "center", gap: 10 },
-  catalogSwatch: { width: 12, height: 28, borderRadius: 6 },
-  catalogCopy: { flex: 1 },
-  catalogTitle: { color: C.ink, fontSize: 12, fontWeight: "800" },
-  catalogDescription: { color: C.muted, fontSize: 9, marginTop: 2 },
-  catalogPlus: { color: C.ink, fontSize: 18, fontWeight: "700", paddingHorizontal: 4 },
-  categoryFootnote: { color: C.muted, fontSize: 9, lineHeight: 14, paddingVertical: 8 },
-  divider: { height: 1, backgroundColor: C.line, marginVertical: 14 },
-  stackHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  stackTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
-  stackCount: { color: C.muted, fontSize: 9, fontFamily: "monospace" },
-  stack: { gap: 8 },
-  blockRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  blockGrow: { flex: 1 },
-  removeBlock: { width: 28, height: 28, borderRadius: 14, backgroundColor: "#F4F3EF", alignItems: "center", justifyContent: "center" },
-  removeBlockText: { color: C.muted, fontSize: 19, lineHeight: 21 },
-  variableLink: { minHeight: 23, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 20 },
-  variableWire: { width: 2, height: 20, backgroundColor: C.red, borderRadius: 2 },
-  variableLinkText: { color: C.red, fontSize: 9, fontWeight: "800" },
-  emptyStack: { color: C.muted, fontSize: 11, paddingVertical: 18, textAlign: "center" },
-  tutorNote: { marginTop: 13, backgroundColor: "#FFF4F3", borderRadius: 11, padding: 10, flexDirection: "row", alignItems: "center", gap: 8 },
-  tutorIcon: { color: C.red, fontSize: 15, fontWeight: "900" },
-  tutorText: { color: "#9C4D57", fontSize: 10, fontWeight: "700", flex: 1 },
-  codeCard: { backgroundColor: C.white, borderRadius: 22, padding: 16, borderWidth: 1, borderColor: C.line },
-  codeHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  codeNotice: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 13, marginBottom: 10 },
-  codeEditorWrap: { backgroundColor: "#202034", borderRadius: 15, minHeight: 360, padding: 13 },
-  codeEditor: { color: "#E9EAF6", fontSize: 11, lineHeight: 18, fontFamily: "monospace", minHeight: 330 },
-  regenerateButton: { marginTop: 12, minHeight: 40, borderRadius: 12, backgroundColor: "#F1EDFF", alignItems: "center", justifyContent: "center" },
-  regenerateText: { color: "#7650D8", fontSize: 11, fontWeight: "900" },
-  tipCard: { marginTop: 14, backgroundColor: "#EEF4FF", borderRadius: 17, padding: 14, flexDirection: "row", gap: 10, alignItems: "flex-start" },
-  tipIcon: { width: 24, height: 24, borderRadius: 8, backgroundColor: C.blue, alignItems: "center", justifyContent: "center" },
-  tipIconText: { color: C.white, fontWeight: "900", fontSize: 14 },
-  tipCopy: { flex: 1 },
-  tipTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
-  tipBody: { color: "#586578", fontSize: 10, lineHeight: 15, marginTop: 4 },
-  bottomSpacer: { height: 6 },
+  safe: { flex: 1, backgroundColor: C.paper }, app: { flex: 1, backgroundColor: C.paper },
+  toolbar: { minHeight: 56, backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  brand: { flexDirection: "row", alignItems: "center", gap: 9, flexShrink: 1 }, brandMark: { width: 30, height: 30, backgroundColor: C.ink, alignItems: "center", justifyContent: "center" }, brandP: { color: "#FFD500", fontWeight: "900", fontSize: 19 }, brandName: { color: C.ink, fontWeight: "900", fontSize: 14 }, toolbarDivider: { width: 1, height: 24, backgroundColor: C.line, marginHorizontal: 4 }, projectName: { minWidth: 90, maxWidth: 180, color: C.ink, fontSize: 12, fontWeight: "700", paddingVertical: 6 }, actions: { flexDirection: "row", alignItems: "center", gap: 5 }, toolButton: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.white }, toolLabel: { fontSize: 11, color: C.ink, fontWeight: "700" }, saveButton: { backgroundColor: "#6750A4", borderColor: "#6750A4" }, runButton: { backgroundColor: C.green, borderColor: C.green }, stopButton: { backgroundColor: C.red, borderColor: C.red }, buildButton: { backgroundColor: C.ink, borderColor: C.ink }, saveLabel: { color: C.white, fontSize: 11, fontWeight: "800" }, exportButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7 },
+  workspaceLayout: { flex: 1, flexDirection: "column", gap: 1 }, workspaceWide: { flexDirection: "row" }, palettePane: { backgroundColor: C.white, minHeight: 214, borderBottomWidth: 1, borderColor: C.line }, paneWide: { width: 280, minHeight: 0, borderRightWidth: 1, borderBottomWidth: 0 }, paneTitle: { fontSize: 13, fontWeight: "900", color: C.ink }, editorBody: { flex: 1, flexDirection: "row" }, categoryList: { width: 80, borderRightWidth: 1, borderColor: C.line }, categoryItem: { height: 52, alignItems: "center", justifyContent: "center", gap: 3, borderLeftWidth: 3, borderLeftColor: "transparent" }, categoryLabel: { color: C.muted, fontSize: 10, fontWeight: "700" }, categoryLabelActive: { color: C.ink, fontWeight: "900" }, paletteList: { flex: 1, padding: 9 }, paletteBlock: { minHeight: 54, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 9, justifyContent: "center", position: "relative", borderTopLeftRadius: 3, borderTopRightRadius: 12, borderBottomRightRadius: 12, borderBottomLeftRadius: 12 }, puzzleTab: { position: "absolute", top: -3, left: 17, height: 7, width: 24, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.3)" }, paletteBlockText: { color: "#fff", fontSize: 12, fontWeight: "900" }, paletteHelp: { color: "rgba(255,255,255,0.88)", fontSize: 9, marginTop: 2 }, dragHelp: { color: C.muted, fontSize: 9, lineHeight: 14, paddingHorizontal: 3, paddingVertical: 5 },
+  canvasPane: { flex: 1, minHeight: 390, backgroundColor: "#FAFBFC", borderBottomWidth: 1, borderColor: C.line }, canvasWide: { minWidth: 400, borderBottomWidth: 0 }, canvasHeader: { minHeight: 52, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: C.white, borderBottomWidth: 1, borderColor: C.line }, canvasSub: { color: C.muted, fontSize: 9, marginTop: 3 }, zoomControls: { flexDirection: "row", alignItems: "center", gap: 7 }, zoomButton: { height: 27, width: 29, alignItems: "center", justifyContent: "center", backgroundColor: "#F0F1F4" }, zoomText: { color: C.ink, fontSize: 17 }, zoomValue: { color: C.muted, fontSize: 10, minWidth: 38, textAlign: "center" }, workspace: { flex: 1, minHeight: 330 }, workspaceContent: { padding: 20, minHeight: 330 }, gridDots: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0.35 }, blockRow: { flexDirection: "row", alignItems: "center", gap: 7, alignSelf: "flex-start", maxWidth: "100%" }, workspaceBlock: { minWidth: 205, maxWidth: 340, minHeight: 46, paddingHorizontal: 15, paddingVertical: 12, justifyContent: "center", borderTopLeftRadius: 3, borderTopRightRadius: 18, borderBottomRightRadius: 14, borderBottomLeftRadius: 14, position: "relative", overflow: "visible" }, puzzleTop: { position: "absolute", top: -3, left: 19, width: 24, height: 8, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.28)" }, puzzleBottom: { position: "absolute", bottom: -3, left: 32, width: 24, height: 7, borderTopLeftRadius: 7, borderTopRightRadius: 7, backgroundColor: "rgba(35,35,52,0.16)" }, workspaceBlockText: { color: "#fff", fontSize: 12, fontWeight: "800" }, inlineEditors: { flexDirection: "row", gap: 6, marginTop: 7 }, smallInput: { backgroundColor: "rgba(255,255,255,0.25)", color: "#fff", minWidth: 42, maxWidth: 100, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, fontSize: 11, fontWeight: "800" }, inlineTextInput: { marginTop: 6, backgroundColor: "rgba(255,255,255,0.24)", color: "#fff", paddingHorizontal: 8, paddingVertical: 5, borderRadius: 11, fontSize: 11 }, blockTools: { flexDirection: "row", gap: 2 }, miniTool: { width: 25, height: 25, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: C.line }, connector: { height: 10, width: 33, borderLeftWidth: 3, borderColor: "#ADB3BF", marginLeft: 32 }, connectorLine: { height: 10, width: 3 }, dropEnd: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginTop: 8, borderWidth: 1, borderStyle: "dashed", borderColor: "#C9CDD5", alignSelf: "flex-start" }, dropRing: { width: 12, height: 12, borderRadius: 8, borderWidth: 2, borderColor: "#9BA2AE" }, dropText: { color: C.muted, fontSize: 10 }, emptyWorkspace: { color: C.muted, fontSize: 11, padding: 12 }, codeInput: { minHeight: 270, padding: 14, color: "#EDF0F7", backgroundColor: "#222536", fontSize: 11, lineHeight: 18, fontFamily: "monospace" }, regenerate: { padding: 10 }, regenerateText: { color: "#6750A4", fontSize: 11, fontWeight: "800" },
+  stagePane: { backgroundColor: C.white, padding: 12, minHeight: 270, borderBottomWidth: 1, borderColor: C.line }, stageTitleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }, resolution: { fontFamily: "monospace", color: C.muted, fontSize: 9 }, stage: { width: "100%", aspectRatio: 480 / 272, backgroundColor: "#171B2A", padding: 9, justifyContent: "space-between" }, stageTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, stageGameName: { color: "#939BAD", fontSize: 8, letterSpacing: 1.2, fontWeight: "800" }, liveDot: { width: 7, height: 7, borderRadius: 5, backgroundColor: "#747B88" }, liveOn: { backgroundColor: C.green }, stageContent: { flex: 1, alignItems: "center", justifyContent: "center", gap: 3 }, stageLogo: { color: "#FFD500", fontWeight: "900", fontSize: 28, letterSpacing: 2 }, stageHint: { color: "#A7ADBB", fontSize: 9 }, stageOutput: { color: "#fff", fontSize: 11, fontFamily: "monospace" }, stageFooter: { flexDirection: "row", justifyContent: "space-between" }, stageFooterText: { color: "#8C93A2", fontSize: 8, fontFamily: "monospace" }, spriteHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 13, marginBottom: 5 }, addSprite: { paddingHorizontal: 7, paddingVertical: 4, backgroundColor: "#F0F1F4" }, addSpriteText: { color: C.ink, fontSize: 9, fontWeight: "800" }, spriteStrip: { maxHeight: 68 }, spriteItem: { width: 58, alignItems: "center", padding: 4, marginRight: 5, borderWidth: 1, borderColor: "transparent" }, spriteSelected: { borderColor: C.blue, backgroundColor: "#EEF5FF" }, spriteThumb: { width: 29, height: 29, borderRadius: 3 }, spriteName: { color: C.ink, fontSize: 8, marginTop: 3, maxWidth: 54 }, emptySprite: { borderWidth: 1, borderStyle: "dashed", borderColor: C.line, padding: 10 }, emptySpriteText: { color: C.muted, fontSize: 9 }, propertyTabs: { flexDirection: "row", borderBottomWidth: 1, borderColor: C.line, marginTop: 9 }, propertyTab: { paddingHorizontal: 8, paddingVertical: 7, borderBottomWidth: 2, borderBottomColor: "transparent" }, propertyTabActive: { borderBottomColor: C.blue }, propertyTabText: { color: C.muted, fontSize: 9 }, propertyTabTextActive: { color: C.ink, fontWeight: "900" }, propertyBody: { paddingVertical: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, propertyText: { color: C.muted, fontSize: 9, flex: 1 }, propertyLink: { color: C.blue, fontSize: 9, fontWeight: "800" },
 });
