@@ -12,7 +12,7 @@ apk add --no-progress build-base bash git patch wget curl ca-certificates texinf
   flex bison gettext gmp-dev mpfr-dev mpc1-dev libusb-dev readline-dev \
   libarchive-dev curl-dev openssl-dev gpgme-dev libtool autoconf automake cmake pkgconf \
   ncurses-dev zlib-dev ucl-dev meson ninja file python3 py3-pip linux-headers \
-  xz tar diffutils gawk perl which coreutils pax-utils
+  xz tar libarchive-tools diffutils gawk perl which coreutils pax-utils
 # Alpine 3.14 ships Meson 0.58, but PSPDEV's pacman 7.1 requires >= 0.61.
 python3 -m pip install --no-deps 'meson==1.3.2'
 mkdir -p /src /src/logs /src/state /usr/local/pspdev
