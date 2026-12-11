@@ -28,7 +28,8 @@ export default function AgentScreen() {
       const current = (await loadBlocks()) ?? [];
       const code = (await loadCodeDraft()) ?? generateC(current);
       setBlocks(current);
-      const result = await mutation.mutateAsync({ prompt, blocks: current, code });
+      const supported = current.filter((block): block is Extract<CodeBlock, { kind: "start" | "variable" | "pointer" | "print" | "repeat" | "structure" | "fieldAccess" }> => ["start", "variable", "pointer", "print", "repeat", "structure", "fieldAccess"].includes(block.kind));
+      const result = await mutation.mutateAsync({ prompt, blocks: supported, code });
       setProposal({ response: result.response, blocks: result.blocks as PlanBlock[], code: result.code, source: current, sourceCode: code, model: result.model });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "제안을 만들지 못했어요. 서버 설정과 연결을 확인해 주세요.");
@@ -45,7 +46,8 @@ export default function AgentScreen() {
       setNotice("제안 생성 후 작업 공간 블록이 변경되어 적용하지 않았어요. 최신 블록을 다시 확인하고 새 제안을 요청해 주세요.");
       return;
     }
-    const next = proposal.blocks.map((block) => ({ ...block, id: makeId("agent") })) as CodeBlock[];
+    const graphBlocks = proposal.source.filter((block) => !["start", "variable", "pointer", "print", "repeat", "structure", "fieldAccess"].includes(block.kind));
+    const next = [...proposal.blocks.map((block) => ({ ...block, id: makeId("agent") })), ...graphBlocks] as CodeBlock[];
     await saveBlocks(next);
     await saveCodeDraft(proposal.code);
     setBlocks(next);

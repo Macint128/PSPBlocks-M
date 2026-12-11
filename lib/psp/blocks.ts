@@ -18,6 +18,12 @@ export const BLOCK_COLORS = {
   repeat: "#FFAB19",
   structure: "#FF8C1A",
   fieldAccess: "#E07A24",
+  constant: "#28A9C7",
+  function: "#505B6B",
+  functionCall: "#7B61A8",
+  condition: "#45A66A",
+  array: "#2387A1",
+  objectCreate: "#7950C7",
 } as const;
 
 export const BLOCK_CATALOG: BlockMeta[] = [
@@ -58,6 +64,12 @@ export function createBlock(kind: BlockKind): CodeBlock {
       return { id, kind: "structure", name: "Player", instanceName: "player", fields: ["hp", "level"] };
     case "fieldAccess":
       return { id, kind: "fieldAccess", instanceName: "player", fieldName: "hp", operation: "read", value: "0" };
+    case "constant": return { id, kind: "constant", name: "LIMIT", valueType: "int", value: "10" };
+    case "function": return { id, kind: "function", name: "update_game", returnType: "void", parameters: [], returnValue: "0" };
+    case "functionCall": return { id, kind: "functionCall", name: "pspDebugScreenInit", args: [] };
+    case "condition": return { id, kind: "condition", name: "condition", left: "score", operator: ">", right: "0" };
+    case "array": return { id, kind: "array", name: "items", elementType: "int", size: 8, initialValue: "0" };
+    case "objectCreate": return { id, kind: "objectCreate", typeName: "Player", instanceName: "object1" };
   }
 }
 
@@ -70,6 +82,12 @@ export function blockLabel(block: CodeBlock): string {
     case "repeat": return `${block.count} 번 반복하기`;
     case "structure": return `${block.name} 구조체 · ${block.fields.map(fieldLabel).join(", ")}`;
     case "fieldAccess": return `${block.instanceName}.${block.fieldName} ${block.operation === "read" ? "읽기" : `← ${block.value}`}`;
+    case "constant": return `상수 ${block.name} = ${block.value}`;
+    case "function": return `${block.returnType} 함수 ${block.name}`;
+    case "functionCall": return `${block.name}() 호출`;
+    case "condition": return `조건 ${block.left} ${block.operator} ${block.right}`;
+    case "array": return `${block.elementType} 배열 ${block.name}[${block.size}]`;
+    case "objectCreate": return `${block.typeName} 객체 ${block.instanceName} 생성`;
   }
 }
 

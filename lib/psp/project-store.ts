@@ -1,8 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AssetShape, BagItem, CodeBlock, SaveVariable, SoundAsset } from "./types";
+import type { AssetShape, BagItem, CodeBlock, ConnectorGraph, ProjectIR, SaveVariable, SoundAsset } from "./types";
+import { syncConnectorGraph } from "./connector-graph";
 
 const KEYS = {
   blocks: "pspforge:blocks:v1",
+  connectorGraph: "pspforge:connector-graph:v1",
   codeDraft: "pspforge:code-draft:v1",
   bag: "pspforge:bag:v1",
   variables: "pspforge:save-variables:v1",
@@ -24,7 +26,21 @@ async function writeValue<T>(key: string, value: T): Promise<void> {
 }
 
 export const loadBlocks = () => readValue<CodeBlock[] | null>(KEYS.blocks, null);
-export const saveBlocks = (blocks: CodeBlock[]) => writeValue(KEYS.blocks, blocks);
+export const loadConnectorGraph = () => readValue<ConnectorGraph | null>(KEYS.connectorGraph, null);
+export async function loadProjectIR(): Promise<ProjectIR | null> {
+  const [blocks, graph] = await Promise.all([loadBlocks(), loadConnectorGraph()]);
+  return blocks ? { version: 1, blocks, graph: syncConnectorGraph(blocks, graph) } : null;
+}
+export async function saveProjectIR(project: ProjectIR): Promise<void> {
+  const graph = syncConnectorGraph(project.blocks, project.graph);
+  await AsyncStorage.multiSet([[KEYS.blocks, JSON.stringify(project.blocks)], [KEYS.connectorGraph, JSON.stringify(graph)]]);
+}
+export async function saveBlocks(blocks: CodeBlock[]): Promise<void> {
+  const previous = await loadConnectorGraph();
+  const graph = syncConnectorGraph(blocks, previous);
+  await AsyncStorage.multiSet([[KEYS.blocks, JSON.stringify(blocks)], [KEYS.connectorGraph, JSON.stringify(graph)]]);
+}
+export const saveConnectorGraph = async (graph: ConnectorGraph): Promise<void> => writeValue(KEYS.connectorGraph, graph);
 export const loadCodeDraft = () => readValue<string | null>(KEYS.codeDraft, null);
 export const saveCodeDraft = (code: string) => writeValue(KEYS.codeDraft, code);
 export const clearCodeDraft = () => AsyncStorage.removeItem(KEYS.codeDraft);

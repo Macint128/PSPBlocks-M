@@ -33,6 +33,8 @@ export function getPointerTargets(blocks: CodeBlock[]): PointerTarget[] {
         value: `{ ${fields.map((field) => field.name).join(", ")} }`,
         scope: block.scope ?? "main()",
       });
+    } else if (block.kind === "objectCreate") {
+      targets.push({ id: block.id, name: block.instanceName, type: block.typeName, value: `{ ${block.typeName} }`, scope: "main()" });
     }
   }
   return targets;
