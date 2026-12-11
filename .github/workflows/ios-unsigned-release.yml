@@ -36,6 +36,15 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Assemble and verify bundled iSH PSPDEV SDK
+        shell: bash
+        run: |
+          if [[ -f sdk/ish/manifest.json ]]; then
+            python3 scripts/verify-pspdev-ish.py --assemble
+          else
+            echo "No PSPDEV SDK payload in this checkout; native compiler remains unavailable."
+          fi
+
       - name: Run project checks
         run: |
           pnpm check
@@ -109,6 +118,15 @@ jobs:
             echo "No iOS .app product was found in $PRODUCTS." >&2
             find "$RUNNER_TEMP/PSPBlocksMDerivedData/Build/Products" -maxdepth 3 -print || true
             exit 1
+          fi
+
+          if [[ -f sdk/ish/manifest.json ]]; then
+            SDK_BUNDLE="$(find "$APP_PATH" -type d -name 'PspDevIsh.bundle' -print -quit)"
+            if [[ -z "$SDK_BUNDLE" ]]; then
+              echo "PSPDEV SDK was not copied into the iOS app bundle." >&2
+              exit 1
+            fi
+            python3 scripts/verify-pspdev-ish.py "$SDK_BUNDLE"
           fi
 
           mkdir -p build/ipa/Payload artifacts

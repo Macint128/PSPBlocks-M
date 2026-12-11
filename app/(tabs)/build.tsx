@@ -111,7 +111,19 @@ export default function BuildScreen() {
       <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
         <View style={styles.header}><View><Text style={styles.kicker}>BUILD & DEBUG</Text><Text style={styles.title}>PSP 빌드</Text></View><View style={styles.headerMark}><Text style={styles.headerMarkText}>⌘</Text></View></View>
         <Text style={styles.subtitle}>러너를 한 번 연결하면 버튼 하나로 컴파일해요.</Text>
-        <View style={styles.statusCard}><View style={styles.statusTop}><View style={styles.statusDot} /><Text style={styles.statusTitle}>기기 내 PSP 런타임 PoC</Text></View><Text style={styles.statusBody}>iSH Linux 코어 연결 경로를 준비 중입니다. 코어만 포함해도 Alpine 루트 파일시스템과 세션·TTY 브리지가 없으면 셸은 부팅되지 않습니다. PSPDEV 컴파일러도 아직 연결되지 않아 아래 빌드는 Debian ARM64 러너를 사용합니다. PPSSPP 코어가 포함되어도 화면·입력·오디오 프런트엔드 전에는 게임을 실행하지 않습니다.</Text><View style={styles.tagRow}><Text style={styles.tag}>브리지 {runtimeStatus.nativeBridge === "ready" ? "연결됨" : "미연결"}</Text><Text style={styles.tag}>PSPDEV 미연결</Text><Text style={styles.tag}>{runtimeStatus.ishLinuxCore === "framework_bundled" ? "iSH 코어 포함 · 셸 미부팅" : "iSH 코어 미연결"}</Text><Text style={styles.tag}>{runtimeStatus.ppssppCore === "framework_bundled" ? "PPSSPP 코어 포함 · 미실행" : "PPSSPP 코어 미연결"}</Text></View></View>
+        <View style={styles.statusCard}>
+          <View style={styles.statusTop}><View style={styles.statusDot} /><Text style={styles.statusTitle}>기기 내 PSP 런타임 PoC</Text></View>
+          <Text style={styles.statusBody}>
+            {runtimeStatus.pspdevCompiler === "archive_bundled" ? "Alpine x86·musl용 PSPDEV SDK 루트 파일시스템이 앱에 포함되어 있습니다. " : "이 실행 환경에는 PSPDEV SDK 번들이 없습니다. "}
+            iSH fakefs 가져오기와 세션·TTY 브리지는 아직 구현되지 않아 앱 내부 셸은 부팅되지 않습니다. 아래 빌드는 계속 Debian ARM64 러너를 사용합니다. PPSSPP 코어도 화면·입력·오디오 프런트엔드 전에는 게임을 실행하지 않습니다.
+          </Text>
+          <View style={styles.tagRow}>
+            <Text style={styles.tag}>브리지 {runtimeStatus.nativeBridge === "ready" ? "연결됨" : "미연결"}</Text>
+            <Text style={styles.tag}>{runtimeStatus.pspdevCompiler === "archive_bundled" ? "PSPDEV 번들 포함 · 미실행" : "PSPDEV 번들 없음"}</Text>
+            <Text style={styles.tag}>{runtimeStatus.ishLinuxCore === "framework_bundled" ? "iSH 코어 포함 · 셸 미부팅" : "iSH 코어 미연결"}</Text>
+            <Text style={styles.tag}>{runtimeStatus.ppssppCore === "framework_bundled" ? "PPSSPP 코어 포함 · 미실행" : "PPSSPP 코어 미연결"}</Text>
+          </View>
+        </View>
         <View style={styles.configCard}><Text style={styles.sectionTitle}>러너 연결</Text><Text style={styles.fieldLabel}>러너 주소</Text><TextInput value={runnerUrl} onChangeText={setRunnerUrl} onBlur={() => void save(URL_KEY, runnerUrl.trim())} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="http://192.168.1.20:8787" placeholderTextColor="#898899" style={styles.field} /><Text style={styles.fieldLabel}>러너 토큰</Text><TextInput value={token} onChangeText={setToken} onBlur={() => void save(TOKEN_KEY, token.trim())} autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="setup 스크립트가 출력한 토큰" placeholderTextColor="#898899" style={styles.field} /><Text style={styles.smallHelp}>같은 컴퓨터에서는 http://127.0.0.1:8787. 휴대전화는 같은 LAN에서 호스트의 LAN 주소를 입력하세요. LAN 공개는 setup 문서의 보안 주의사항을 확인하세요.</Text></View>
         <View style={styles.consoleCard}><View style={styles.consoleHeader}><View style={styles.consoleTitleRow}><View style={styles.consoleLed} /><Text style={styles.consoleTitle}>BUILD CONSOLE</Text></View><Text style={styles.demoBadge}>LOCAL RUNNER</Text></View>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}><View><Text style={styles.fieldLabel}>현재 프로젝트 소스</Text><Text style={styles.smallHelp}>블록 또는 저장된 C 초안에서 자동으로 불러옵니다 · {source.length.toLocaleString()}자</Text></View><Pressable onPress={() => setShowCode((value) => !value)} accessibilityLabel={showCode ? "코드 숨기기" : "코드 보기"} style={styles.demoButton}><Text style={styles.demoButtonText}>{showCode ? "코드 숨기기" : "코드 보기"}</Text></Pressable></View>

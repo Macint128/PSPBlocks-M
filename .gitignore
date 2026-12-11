@@ -67,3 +67,6 @@ Thumbs.db
 
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
+
+# SDK payload assembled from checked-in chunks before CocoaPods
+/sdk/ish/alpine-pspdev-x86.tar.gz

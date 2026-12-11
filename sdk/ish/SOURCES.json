@@ -1,0 +1,21 @@
+{
+  "note": "Reviewed source revisions. The distributed SDK build.txt records the exact revisions actually built. Host compiler wrappers and packaging changes are in scripts/pspdev-ish and scripts/package-pspdev-ish.py. PSPDEV executables run inside Linux x86/musl, not directly on iOS.",
+  "sources": [
+    {"name": "pspdev", "url": "https://github.com/pspdev/pspdev", "commit": "c7242430ae440f9be6b0cbe2fe2f467cca0b62d0"},
+    {"name": "psptoolchain-allegrex", "url": "https://github.com/pspdev/psptoolchain-allegrex", "commit": "f1729ffa96dedcb05a3ecc4c00d1b794131cd6f2"},
+    {"name": "psptoolchain-extra", "url": "https://github.com/pspdev/psptoolchain-extra", "commit": "b5f01b00e428a604832e0dfb4bfbb991d1397e3f"},
+    {"name": "binutils-gdb", "url": "https://github.com/pspdev/binutils-gdb", "commit": "a8b53fe2b5825fa86337623c743d21a19aeb0daf", "ref": "allegrex-v2.44"},
+    {"name": "gcc", "url": "https://github.com/pspdev/gcc", "commit": "1a33997924916ff5a6f61b64179ff9c8921f46c6", "ref": "allegrex-v15.2.0"},
+    {"name": "newlib", "url": "https://github.com/pspdev/newlib", "commit": "2a0f1a4496dca7369475764b7955b30ada3df773", "ref": "allegrex-v4.6.0"},
+    {"name": "pspsdk", "url": "https://github.com/pspdev/pspsdk", "commit": "0fe4b31721d402ac9e83ee0699829a0ea7d84c4b"},
+    {"name": "psp-pacman", "url": "https://github.com/pspdev/psp-pacman", "commit": "201bee8b3fbe4cffa2462395fb7cd5ce24ce9b7c"},
+    {"name": "psp-packages", "url": "https://github.com/pspdev/psp-packages", "commit": "c0a933fbe5f3288bd4366248554e639f669c86ea"},
+    {"name": "ish", "url": "https://github.com/ish-app/ish", "commit": "35bf43d137364ebbbc155be7d1d7aa980b49333d"},
+    {"name": "gpgme", "url": "https://gnupg.org/ftp/gcrypt/gpgme/gpgme-1.18.0.tar.bz2", "version": "1.18.0", "sha256": "361d4eae47ce925dba0ea569af40e7b52c645c4ae2e65e5621bf1b6cdd8b0e9e"}
+  ],
+  "baseRootfs": {
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.14/releases/x86/alpine-minirootfs-3.14.10-x86.tar.gz",
+    "sha256": "cb1a66b40b1a80dff4c2f9349333ee01fa74fca7409f7526101d53f9e1ff2e4f"
+  },
+  "packageSourceIndex": "https://github.com/pspdev/psp-packages/tree/c0a933fbe5f3288bd4366248554e639f669c86ea"
+}

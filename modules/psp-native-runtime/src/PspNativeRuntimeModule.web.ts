@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { NativeModule, registerWebModule } from "expo";
-import type { NativeRuntimeStatus, StagedPbp } from "./PspNativeRuntime.types";
+import type { NativeRuntimeStatus, PspNativeRuntimeApi, SdkBundle, StagedPbp } from "./PspNativeRuntime.types";
 
-class PspNativeRuntimeWebModule extends NativeModule<{}> {
+class PspNativeRuntimeWebModule extends NativeModule<{}> implements PspNativeRuntimeApi {
   getRuntimeStatus(): NativeRuntimeStatus {
     return {
       platform: "web",
@@ -12,6 +12,10 @@ class PspNativeRuntimeWebModule extends NativeModule<{}> {
       ishLinuxCore: "not_linked",
       ishLinuxShell: "not_bootable",
     };
+  }
+
+  async getSdkBundle(): Promise<SdkBundle> {
+    throw new Error("SdkBundleUnavailable: PSPDEV bundle access requires the native iOS build.");
   }
 
   async stagePbp(_sourceUri: string): Promise<StagedPbp> {

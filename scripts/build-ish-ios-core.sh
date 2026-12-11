@@ -43,7 +43,10 @@ done
 
 mkdir -p "$(dirname "$ISH_SOURCE")" "$BUILD_ROOT"
 if [[ ! -d "$ISH_SOURCE/.git" ]]; then
-  git clone --depth 1 --recurse-submodules "$ISH_URL" "$ISH_SOURCE"
+  git init "$ISH_SOURCE"
+  git -C "$ISH_SOURCE" remote add origin "$ISH_URL"
+  git -C "$ISH_SOURCE" fetch --depth 1 origin "$ISH_COMMIT"
+  git -C "$ISH_SOURCE" checkout --detach FETCH_HEAD
 fi
 actual_commit="$(git -C "$ISH_SOURCE" rev-parse HEAD)"
 if [[ "$actual_commit" != "$ISH_COMMIT" ]]; then
@@ -64,9 +67,10 @@ build_library() {
     -configuration Release \
     -sdk "$sdk" \
     -arch arm64 \
-    -derivedDataPath "$derived" \
+    SYMROOT="${derived}/Build/Products" \
+    OBJROOT="${derived}/Build/Intermediates" \
     CODE_SIGNING_ALLOWED=NO \
-    build
+    build >&2
 
   local archive="${derived}/Build/Products/Release-${platform_suffix}/${target}.a"
   if [[ ! -f "$archive" ]]; then

@@ -34,6 +34,13 @@ Pod::Spec.new do |s|
     compilation_conditions << 'PSPBLOCKS_HAS_ISH_LINUX_CORE'
   end
 
+  sdk_resource_paths = %w[alpine-pspdev-x86.tar.gz manifest.json].map do |name|
+    File.expand_path("../../../sdk/ish/#{name}", __dir__)
+  end
+  if sdk_resource_paths.all? { |path| File.file?(path) }
+    s.resource_bundles = { 'PspDevIsh' => sdk_resource_paths }
+  end
+
   s.vendored_frameworks = vendored_frameworks unless vendored_frameworks.empty?
   s.pod_target_xcconfig = s.pod_target_xcconfig.merge(
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => compilation_conditions.join(' ')

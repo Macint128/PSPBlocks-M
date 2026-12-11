@@ -1,0 +1,70 @@
+name: Rebuild PSPDEV for iSH (Alpine x86)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-build:
+    name: Full PSPDEV source build, 32-bit x86 musl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out build scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare artifact directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/pspdev-export"
+          df -h /
+          docker version
+
+      - name: Rebuild the complete SDK in native x86 Alpine
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --name pspdev-ish-builder --platform linux/386 \
+            -e PSPDEV=/usr/local/pspdev -e PSPDEV_JOBS=2 \
+            -v "$GITHUB_WORKSPACE:/work/repo:ro" \
+            -v "$RUNNER_TEMP/pspdev-export:/export" \
+            alpine:3.14 sh -c '
+              set -eu
+              apk add --no-progress bash
+              bash /work/repo/scripts/pspdev-ish/prepare-alpine.sh
+              bash /work/repo/scripts/pspdev-ish/build-in-alpine.sh
+              bash /work/repo/scripts/pspdev-ish/verify.sh > /src/logs/native-verify.log 2>&1
+              cat /src/logs/native-verify.log
+              tar -czf /export/sdk-build-root.tar.gz -C / \
+                usr/local/pspdev src/state src/logs usr/lib/libgpgme.so*
+              python3 /work/repo/scripts/pspdev-ish/archive-sources.py / /export/pspdev-corresponding-sources.tar.xz
+              cp /usr/local/pspdev/build.txt /export/build.txt
+              printf "Native x86 Linux build and smoke test passed. QEMU/iSH/iOS validation is separate.\n" > /export/BUILD-RESULT.txt
+            ' 2>&1 | tee "$RUNNER_TEMP/pspdev-export/full-build.log"
+
+      - name: Preserve build logs after failure
+        if: failure()
+        shell: bash
+        run: |
+          docker cp pspdev-ish-builder:/src/logs "$RUNNER_TEMP/pspdev-export/stage-logs" || true
+          docker cp pspdev-ish-builder:/src/state "$RUNNER_TEMP/pspdev-export/stage-state" || true
+
+      - name: Upload SDK build and corresponding sources
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pspdev-ish-source-build-${{ github.sha }}
+          path: ${{ runner.temp }}/pspdev-export/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Explain validation scope
+        if: success()
+        run: |
+          echo '### PSPDEV source build completed' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The artifact contains an Alpine x86 SDK build root, source snapshots and native smoke-test logs.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'It is not a verified iSH rootfs or an iPhone-ready compiler. Download it, validate under QEMU and official iSH CLI, then package with scripts/package-pspdev-ish.py.' >> "$GITHUB_STEP_SUMMARY"
