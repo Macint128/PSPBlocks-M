@@ -30,9 +30,8 @@ const env = {
   // App branding - update these values directly (do not use env vars)
   appName: "PSP Homebrew Studio",
   appSlug: "pspforge",
-  // S3 URL of the app logo - set this to the URL returned by generate_image when creating custom logo
-  // Leave empty to use the default icon from assets/images/icon.png
-  logoUrl: "",
+  // Durable public HTTPS brand mark used by the project metadata.
+  logoUrl: "https://files.manuscdn.com/user_upload_by_module/session_file/310519664116767115/rUAlecZElOXYyENU.png",
   scheme: schemeFromBundleId,
   iosBundleId: bundleId,
   androidPackage: bundleId,
