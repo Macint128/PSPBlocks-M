@@ -43,6 +43,8 @@ app-example
 # generated native folders
 /ios
 /android
+/.native-deps/
+/.native-build/
 
 # IDE
 .vscode/

@@ -3,7 +3,7 @@ export type NativeRuntimeStatus = {
   platform: string;
   nativeBridge: "ready" | "unavailable";
   pspdevCompiler: "not_linked";
-  ppssppCore: "not_linked";
+  ppssppCore: "not_linked" | "framework_bundled";
 };
 
 export type StagedPbp = {

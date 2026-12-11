@@ -19,5 +19,13 @@ Pod::Spec.new do |s|
     'DEFINES_MODULE' => 'YES',
   }
 
+  ppsspp_xcframework = File.expand_path('../../../.native-build/ppsspp/PPSSPPCore.xcframework', __dir__)
+  if Dir.exist?(ppsspp_xcframework)
+    s.vendored_frameworks = ppsspp_xcframework
+    s.pod_target_xcconfig = s.pod_target_xcconfig.merge(
+      'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) PSPBLOCKS_HAS_PPSSPP_CORE'
+    )
+  end
+
   s.source_files = "**/*.{h,m,mm,swift,hpp,cpp}"
 end

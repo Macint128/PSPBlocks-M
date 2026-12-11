@@ -7,11 +7,17 @@ public class PspNativeRuntimeModule: Module {
     Name("PspNativeRuntime")
 
     Function("getRuntimeStatus") { () -> [String: String] in
+      #if PSPBLOCKS_HAS_PPSSPP_CORE
+      let ppssppCoreStatus = "framework_bundled"
+      #else
+      let ppssppCoreStatus = "not_linked"
+      #endif
+
       return [
         "platform": "ios",
         "nativeBridge": "ready",
         "pspdevCompiler": "not_linked",
-        "ppssppCore": "not_linked",
+        "ppssppCore": ppssppCoreStatus,
       ]
     }
 
