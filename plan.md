@@ -48,6 +48,10 @@ C 생성기는 블록 AST의 직렬화 가능한 데이터와 순수 변환 함�
 - **Wordmark & Logo:** 진한 남색 사각 캔버스 위에 픽셀-블록 모양의 작은 `P`/십자 회로 형태를 얹은 심볼, 간결한 PSP 개발도구 워드마크.
 - **Signature Brand Color:** 포인터/변수 연결을 강조하는 선명한 `#F05A68` 코랄 레드.
 
+## GitHub Actions iOS 빌드·릴리즈
+
+각 브랜치에 push될 때 GitHub Actions의 macOS 러너가 의존성을 설치하고 기존 검사, Expo Prebuild, CocoaPods, Xcode 빌드를 실행한다. 코드는 `CODE_SIGNING_ALLOWED=NO`로 서명하지 않고 `.app`을 `.ipa`로 패키징한다. `main` 빌드가 성공하면 커밋 SHA 태그의 GitHub 사전 릴리즈를 만들고 IPA를 첨부한다. Expo/EAS 토큰, Apple 인증서, 프로비저닝 프로필은 요구하지 않는다. 결과물은 비서명 빌드 산출물이며 바로 설치하거나 App Store에 제출할 수 없다.
+
 ## 빌드 워크플로
 
 Expo Go 웹 프리뷰와 iPhone 프리뷰를 별도로 취급한다. `pnpm check`, 표적화된 Vitest, 앱 서버의 HTTP 상태를 확인한다. 네이티브 iOS 릴리스 빌드는 앱 대시보드의 사용자 주도 빌드 절차이며, 로컬 샌드박스에서 실제 IPA 생성이라고 주장하지 않는다. 실제 PSP ELF/PBP 산출 역시 원격 PSPDEV 실행기 없이 검증되지 않는다.
