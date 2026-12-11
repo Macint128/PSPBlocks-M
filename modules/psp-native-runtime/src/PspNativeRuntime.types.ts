@@ -4,6 +4,8 @@ export type NativeRuntimeStatus = {
   nativeBridge: "ready" | "unavailable";
   pspdevCompiler: "not_linked";
   ppssppCore: "not_linked" | "framework_bundled";
+  ishLinuxCore: "not_linked" | "framework_bundled";
+  ishLinuxShell: "not_bootable";
 };
 
 export type StagedPbp = {

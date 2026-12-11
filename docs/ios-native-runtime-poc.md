@@ -1,49 +1,40 @@
 # iOS native runtime PoC
 
-The local Expo module at `modules/psp-native-runtime` establishes a native iOS boundary for future PSP compiler and emulator integration.
+The local Expo module at `modules/psp-native-runtime` establishes the iOS boundary for future PSP compiler and emulator integration.
 
-## Implemented in this PoC
+## Implemented
 
-- `getRuntimeStatus()` reports that the iOS bridge is present and explicitly reports `pspdevCompiler: not_linked`. It reports `ppssppCore: framework_bundled` only when the optional XCFramework is present at CocoaPods install time; otherwise it reports `not_linked`.
-- `stagePbp(fileUri)` accepts a local file URL, checks the 40-byte minimum header and `00 50 42 50` PBP signature, then copies the file to the app's `Documents/PSPBlocks/Games` directory.
-- The iOS Build screen runs the native validation/staging step after downloading a PBP. It then retains the existing system share-sheet handoff.
-- Web and Expo Go fall back safely. A custom native iOS build is required to exercise the Swift module.
-- `scripts/build-ppsspp-ios-core.sh` pins official PPSSPP v1.20.4 and provides a macOS/Xcode build path for its libretro core as a device + Apple Silicon simulator XCFramework. The CocoaPods spec optionally links/embeds that artifact when it exists.
+- `getRuntimeStatus()` reports native bridge availability, optional PPSSPP and iSH core bundles, and whether the iSH shell can boot. The shell currently reports `not_bootable` in every build.
+- `stagePbp(fileUri)` validates the 40-byte minimum header and PBP signature, then copies the file to the app's `Documents/PSPBlocks/Games` directory.
+- The Build screen reports that the compiler remains on the Debian ARM64 runner. It does not claim that a bundled emulator core is running.
+- `scripts/build-ppsspp-ios-core.sh` provides an optional macOS/Xcode build path for PPSSPP's libretro core.
+- `scripts/build-ish-ios-core.sh` pins the reviewed iSH source revision and packages `libish`, `libish_emu`, and `libfakefs` as device and Apple Silicon Simulator XCFrameworks. CocoaPods links the iSH artifacts only when all three exist.
 
-## Not implemented
+## Linux environment status
 
-The XCFramework build script has not been run in this Linux sandbox because Xcode and the iOS SDK are unavailable. Even after the framework is built and bundled, the libretro core is not yet initialized: the app has no libretro frontend for video/Metal or OpenGL ES rendering, audio callbacks, input, lifecycle, or game loading. Therefore no PBP executes in the app yet. The app does not compile C on the iPhone, contain iSH, or include PSPDEV binaries. The existing build button still sends source to the configured Debian ARM64 runner. Never treat `framework_bundled` as “emulator running.”
+The intended iSH architecture uses x86 user-mode emulation and Linux syscall translation. Its sample root filesystem is Alpine i386. iSH also provides fakefs support, which converts a tarball into its virtual filesystem store. See the [iSH project](https://github.com/ish-app/ish).
 
-## PPSSPP libretro core build (macOS only)
+The new build script packages libraries only. It does not currently package an Alpine root filesystem, call iSH's fakefs importer, start a process, or connect a TTY to the React Native app. The iSH source has a complete iOS application layer, but reusing its core libraries alone does not produce a bootable shell. PSPDEV binaries are outside this scope and remain unlinked. The existing build action still compiles through the configured Debian ARM64 runner.
 
-The selected component is PPSSPP's official libretro core, the same plugin interface used by RetroArch—not the RetroArch application or its full frontend. On a Mac with Xcode/Command Line Tools, CMake, Git, and network access, run:
+`pnpm ish:ios` requires macOS, Xcode, Meson, Ninja, Python 3, and network access. It creates `.native-build/ish/{libish,libish_emu,libfakefs}.xcframework`. The script fails immediately on this Linux host; no iOS build or device validation has been performed here. After a successful build, run `pnpm ios:prebuild`, then `cd ios && pod install` before building in Xcode.
 
-```sh
-pnpm ppsspp:ios
-pnpm ios:prebuild
-cd ios && pod install && cd ..
-```
+## PPSSPP status
 
-The first command checks out the pinned upstream source under `.native-deps/`, builds device and Apple Silicon simulator frameworks, and writes `.native-build/ppsspp/PPSSPPCore.xcframework`. The podspec includes it only if that directory is present when Pods are installed. Re-run `pod install` after generating the artifact. These source/build directories are ignored by Git; preserve the upstream GPL notices and publish corresponding source plus local build changes when distributing binaries.
-
-The current build step adapts the upstream CMake shared-library target into an Apple framework bundle. It is an experimental packaging bridge and requires validation on macOS/Xcode before use. It does not by itself provide the libretro callbacks that a frontend must implement.
+The selected component is PPSSPP's official libretro core, the same plugin interface used by RetroArch—not the RetroArch application or its frontend. The existing `scripts/build-ppsspp-ios-core.sh` pins PPSSPP v1.20.4 and packages the device and Apple Silicon Simulator slices. Its XCFramework has not been built in this Linux sandbox. Even when linked, the app still needs a libretro frontend for rendering, audio, input, lifecycle, and game loading before it can run a PBP.
 
 ## PSPDEV integration path
 
-PSPDEV is a hosted compiler toolchain, not a runtime library that can be linked into the Expo module. The official [PSPDEV meta-repository](https://github.com/pspdev/pspdev) builds the compiler toolchain, PSPSDK, packages, and host tools. Its documented build requires a host GCC/Clang and common build utilities. Those host executables cannot be started directly by a normal iOS app.
+PSPDEV is a hosted compiler toolchain, not an iOS runtime library. The user's chosen scope is to prepare the Linux runtime only; PSPDEV and PSPSDK will be supplied separately. The proposed compatibility target remains iSH's Alpine i386 Linux environment. A Debian ARM64 host build is not interchangeable with binaries for that emulated ABI. See the [PSPDEV project](https://github.com/pspdev/pspdev).
 
-The proposed on-device route is to embed an iSH-derived Linux runtime, then build or install PSPDEV for the runtime's Linux ABI. iSH describes itself as an iOS app using x86 user-mode emulation and Linux syscall translation. Its command-line test filesystem is Alpine i386, so the PSPDEV host binaries must match that ABI; an ARM64 macOS or Debian Linux toolchain build is not interchangeable. See the [iSH project](https://github.com/ish-app/ish) and [PSPDEV build instructions](https://github.com/pspdev/pspdev).
+## Licensing and source delivery
 
-That route still requires an iOS-native iSH integration, a compatible Alpine filesystem, an i386-host PSPDEV build, and a bridge between the app's project files and the emulated filesystem. None of those pieces is in this PoC. `pspdevCompiler` therefore stays `not_linked`, and the Build screen continues to identify the Debian runner as its actual compiler path.
-
-## Generate the native project
-
-Run `pnpm ios:prebuild` on a machine with Node.js. Expo generates the iOS project and autolinks the local module. Then install pods and build the app using Xcode on macOS. `ios/` is generated and ignored by Git; the module source is committed under `modules/`.
+iSH is GPL-3.0-or-later with the additional terms in `modules/psp-native-runtime/THIRD_PARTY_LICENSES.md` and `modules/psp-native-runtime/licenses/ISH_LICENSE_IOS.txt`. When distributing an app containing iSH-derived binaries, publish the corresponding source, license text, notices, and build modifications as required by the applicable GPL terms. The build script pins the iSH source commit so the source can be reconstructed.
 
 ## Next technical gates
 
-1. Run `pnpm ppsspp:ios` on macOS; verify both XCFramework slices, CocoaPods linkage, code signing, and a custom iOS device build.
-2. Implement a libretro frontend with iOS lifecycle, GLES/Metal-compatible rendering, audio, input, and file loading; only then test real game execution and report emulator readiness.
-3. Verify PBP rejection, duplicate naming, and app-container persistence with real EBOOT.PBP files.
-4. Integrate an iSH-derived runtime with app-owned project-file access, then build and test PSPDEV plus PSPSDK for its i386 Linux ABI. Verify an actual `psp-gcc` compile/link and EBOOT.PBP packaging on a device.
-5. Revisit App Store distribution and source delivery for the combined GPL components before shipping.
+1. Build all iSH XCFrameworks on macOS and verify their slices and CocoaPods linkage.
+2. Add an app-owned rootfs preparation/import flow using iSH fakefs APIs, with clear download, storage, and upgrade behavior.
+3. Implement a native iSH session and PTY/TTY bridge with safe start, stop, input, output, and lifecycle handling.
+4. Run a shell on an iPhone and validate filesystem persistence and project-file transfer.
+5. Once the user supplies PSPDEV, verify a real `psp-gcc` compile/link and EBOOT.PBP packaging inside that iSH environment.
+6. Separately implement a libretro frontend before claiming PPSSPP game execution.

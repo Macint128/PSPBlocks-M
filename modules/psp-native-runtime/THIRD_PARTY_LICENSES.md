@@ -2,6 +2,14 @@
 
 The initial local-module scaffold was generated from Expo's module template. The module implementation files were replaced for this project. This notice preserves the template's MIT license notice.
 
+## iSH
+
+- Project: [ish-app/ish](https://github.com/ish-app/ish)
+- Reviewed source revision: `35bf43d137364ebbbc155be7d1d7aa980b49333d`
+- License: GPL-3.0-or-later, with the additional iOS terms in `licenses/ISH_LICENSE_IOS.txt`. The upstream project also identifies contributions that are additionally available under GPL-2.0; the applicable source portions and notices must be preserved.
+- License texts: `licenses/ISH_LICENSE.md`, `licenses/ISH_LICENSE_IOS.txt`, `licenses/GPL-3.0.txt`, and `licenses/GPL-2.0.txt`.
+- Build outputs are not checked into this repository. If an app containing iSH-derived binaries is distributed, make the corresponding complete source, applicable license texts and notices, and modifications to the build scripts available as required by the applicable GPL terms. The iOS additional terms expressly require users to receive source and license text.
+
 ## MIT License
 
 Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)

@@ -13,11 +13,19 @@ public class PspNativeRuntimeModule: Module {
       let ppssppCoreStatus = "not_linked"
       #endif
 
+      #if PSPBLOCKS_HAS_ISH_LINUX_CORE
+      let ishLinuxCoreStatus = "framework_bundled"
+      #else
+      let ishLinuxCoreStatus = "not_linked"
+      #endif
+
       return [
         "platform": "ios",
         "nativeBridge": "ready",
         "pspdevCompiler": "not_linked",
         "ppssppCore": ppssppCoreStatus,
+        "ishLinuxCore": ishLinuxCoreStatus,
+        "ishLinuxShell": "not_bootable",
       ]
     }
 

@@ -19,6 +19,7 @@
     "ios": "expo run:ios",
     "ios:prebuild": "expo prebuild --platform ios",
     "ppsspp:ios": "bash scripts/build-ppsspp-ios-core.sh",
+    "ish:ios": "bash scripts/build-ish-ios-core.sh",
     "qr": "node scripts/generate_qr.mjs"
   },
   "dependencies": {

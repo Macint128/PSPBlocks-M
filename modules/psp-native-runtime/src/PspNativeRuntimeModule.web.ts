@@ -9,6 +9,8 @@ class PspNativeRuntimeWebModule extends NativeModule<{}> {
       nativeBridge: "unavailable",
       pspdevCompiler: "not_linked",
       ppssppCore: "not_linked",
+      ishLinuxCore: "not_linked",
+      ishLinuxShell: "not_bootable",
     };
   }
 
