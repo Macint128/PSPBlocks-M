@@ -1,12 +1,22 @@
-export type BlockKind = "start" | "variable" | "pointer" | "print" | "repeat" | "structure";
+export type BlockKind = "start" | "variable" | "pointer" | "print" | "repeat" | "structure" | "fieldAccess";
+
+export type StructField = {
+  id?: string;
+  name: string;
+  type: string;
+  initialValue: string;
+  arraySize: number | null;
+  isPointer: boolean;
+};
 
 export type CodeBlock =
   | { id: string; kind: "start" }
-  | { id: string; kind: "variable"; name: string; value: number }
-  | { id: string; kind: "pointer"; name: string; target: string }
+  | { id: string; kind: "variable"; name: string; value: number; valueType?: "int" | "float"; scope?: string }
+  | { id: string; kind: "pointer"; name: string; target: string | null; targetId?: string; pointeeType?: string; scope?: string }
   | { id: string; kind: "print"; text: string }
   | { id: string; kind: "repeat"; count: number }
-  | { id: string; kind: "structure"; name: string; fields: string[] };
+  | { id: string; kind: "structure"; name: string; fields: (string | StructField)[]; instanceName?: string; scope?: string }
+  | { id: string; kind: "fieldAccess"; instanceName: string; fieldName: string; operation: "read" | "write"; value: string };
 
 export type BlockCategory = "시작" | "변수" | "외형" | "반복";
 

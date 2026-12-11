@@ -15,6 +15,24 @@ describe("agent request validation", () => {
     expect(result.success).toBe(true);
   });
 
+  it("accepts nullable typed pointers, typed structure fields, and member access blocks", () => {
+    const result = agentInputSchema.safeParse({
+      prompt: "Player 구조체와 필드 접근을 추가해 줘",
+      code: "int main(void) { return 0; }",
+      blocks: [
+        { id: "struct", kind: "structure", name: "Player", instanceName: "hero", fields: [{ name: "health", type: "int", initialValue: "100", arraySize: null, isPointer: false }, { name: "title", type: "char", initialValue: "Hero", arraySize: 16, isPointer: false }] },
+        { id: "pointer", kind: "pointer", name: "hero_ptr", target: null, pointeeType: "Player" },
+        { id: "access", kind: "fieldAccess", instanceName: "hero", fieldName: "health", operation: "write", value: "75" },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects incomplete typed structure fields and invalid pointer targets", () => {
+    expect(agentInputSchema.safeParse({ prompt: "요청", code: "int main(void) {}", blocks: [{ id: "s", kind: "structure", name: "Player", fields: [{ name: "health", type: "int" }] }] }).success).toBe(false);
+    expect(agentInputSchema.safeParse({ prompt: "요청", code: "int main(void) {}", blocks: [{ id: "p", kind: "pointer", name: "ptr", target: "bad name", pointeeType: "int" }] }).success).toBe(false);
+  });
+
   it("rejects unsupported kinds, extra fields, invalid identifiers, and oversized input", () => {
     expect(agentInputSchema.safeParse({ prompt: "요청", code: "int main(void) {}", blocks: [{ id: "x", kind: "unknown" }] }).success).toBe(false);
     expect(agentInputSchema.safeParse({ prompt: "요청", code: "int main(void) {}", blocks: [{ id: "x", kind: "start", extra: true }] }).success).toBe(false);

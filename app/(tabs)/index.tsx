@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Alert, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import Svg, { Line } from "react-native-svg";
 import { BLOCK_CATALOG, BLOCK_COLORS, CATEGORIES, createBlock, makeStarterBlocks } from "@/lib/psp/blocks";
 import { generateC } from "@/lib/psp/codegen";
 import { clearCodeDraft, loadBag, loadBlocks, loadCodeDraft, saveBlocks, saveCodeDraft } from "@/lib/psp/project-store";
-import type { BagItem, BlockCategory, CodeBlock } from "@/lib/psp/types";
+import { STRUCT_FIELD_TYPES, fieldLabel, normalizeStructField } from "@/lib/psp/structures";
+import { compatiblePointerTargets, getPointerTargets, getPointerType, resolvePointerTarget, validatePointerRelationships } from "@/lib/psp/pointers";
+import { makeId, type BagItem, type BlockCategory, type CodeBlock, type StructField } from "@/lib/psp/types";
 
 const C = { ink: "#292D3A", paper: "#F4F5F7", line: "#D9DCE3", muted: "#737987", blue: "#4C97FF", green: "#59C059", red: "#F05A68", white: "#FFFFFF" };
 const categoryColors: Record<BlockCategory, string> = { 시작: "#FFD500", 변수: "#F05A68", 외형: "#9966FF", 반복: "#FFAB19" };
@@ -18,10 +21,11 @@ function blockText(block: CodeBlock): string {
   switch (block.kind) {
     case "start": return "초록 깃발을 클릭했을 때";
     case "variable": return <>{"변수 "}<Text style={inlineStyles.input}>{block.name}</Text>{" 을(를) "}<Text style={inlineStyles.input}>{String(block.value)}</Text>{"(으)로 정하기"}</> as unknown as string;
-    case "pointer": return `포인터 ${block.name} → ${block.target}`;
+    case "pointer": return `포인터 ${block.name} · ${block.pointeeType ?? "int"}* → ${block.target ?? "NULL"}`;
     case "print": return `화면에 “${block.text}” 말하기`;
     case "repeat": return <>{" "}<Text style={inlineStyles.input}>{String(block.count)}</Text>{" 번 반복하기"}</> as unknown as string;
-    case "structure": return `${block.name} 구조체 만들기 · ${block.fields.join(", ")}`;
+    case "structure": return `${block.name} 구조체 · ${(block.fields ?? []).length}개 필드`;
+    case "fieldAccess": return `${block.instanceName}.${block.fieldName} ${block.operation === "read" ? "읽기" : `← ${block.value}`}`;
   }
 }
 
@@ -32,7 +36,7 @@ function previewLines(blocks: CodeBlock[]): string[] {
     if (block.kind === "variable") lines.push(`${block.name} = ${block.value}`);
     if (block.kind === "pointer") lines.push(`${block.name} → ${block.target}`);
     if (block.kind === "repeat") for (let i = 0; i < Math.max(1, Math.min(5, block.count)); i++) lines.push(`반복 ${i + 1}`);
-    if (block.kind === "structure") lines.push(`${block.name} { ${block.fields.join(", ")} }`);
+    if (block.kind === "structure") lines.push(`${block.name} { ${block.fields.map((field) => normalizeStructField(field).name).join(", ")} }`);
   }
   return lines.slice(0, 5);
 }
@@ -52,9 +56,22 @@ export default function StudioScreen() {
   const [sprites, setSprites] = useState<BagItem[]>([]);
   const [selectedSprite, setSelectedSprite] = useState<string | null>(null);
   const [panel, setPanel] = useState<"속성" | "코스튬" | "사운드" | "변수">("속성");
+  const [blockLayouts, setBlockLayouts] = useState<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  const [workspaceSize, setWorkspaceSize] = useState({ width: 800, height: 500 });
+  const [activePointerId, setActivePointerId] = useState<string | null>(null);
+  const [pointerPanel, setPointerPanel] = useState<"menu" | "targets" | "types">("menu");
+  const [activeStructId, setActiveStructId] = useState<string | null>(null);
+  const [fieldDraft, setFieldDraft] = useState<StructField | null>(null);
+  const [editingFieldIndex, setEditingFieldIndex] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
   const generatedC = useMemo(() => generateC(blocks), [blocks]);
   const lines = useMemo(() => previewLines(blocks), [blocks]);
   const visibleBlocks = BLOCK_CATALOG.filter((item) => item.category === category);
+  const pointerDiagnostics = useMemo(() => validatePointerRelationships(blocks), [blocks]);
+  const pointerTargets = useMemo(() => getPointerTargets(blocks), [blocks]);
+  const activePointer = blocks.find((block): block is Extract<CodeBlock, { kind: "pointer" }> => block.id === activePointerId && block.kind === "pointer");
+  const activeStruct = blocks.find((block): block is Extract<CodeBlock, { kind: "structure" }> => block.id === activeStructId && block.kind === "structure");
+  const availablePointerTypes = [...new Set(["int", "float", "double", "char", "bool", ...blocks.filter((block): block is Extract<CodeBlock, { kind: "structure" }> => block.kind === "structure").map((block) => block.name)])];
 
   useFocusEffect(useCallback(() => {
     let alive = true;
@@ -73,7 +90,11 @@ export default function StudioScreen() {
   useEffect(() => { if (loaded && customSource !== null) void saveCodeDraft(customSource); }, [customSource, loaded]);
 
   const addBlock = (kind: CodeBlock["kind"], at = blocks.length) => {
-    const block = createBlock(kind);
+    let block = createBlock(kind);
+    if (block.kind === "structure") {
+      const structureCount = blocks.filter((item) => item.kind === "structure").length;
+      block = { ...block, name: structureCount === 0 ? "Player" : `Struct${structureCount + 1}`, instanceName: structureCount === 0 ? "player" : `instance${structureCount + 1}`, fields: [] };
+    }
     setBlocks((current) => { const next = [...current]; next.splice(Math.max(0, Math.min(at, next.length)), 0, block); return next; });
     setCustomSource(null); void clearCodeDraft();
   };
@@ -88,6 +109,73 @@ export default function StudioScreen() {
     setCustomSource(null);
     void clearCodeDraft();
   };
+  const openFieldEditor = (structureId: string, index: number | null = null) => {
+    const structure = blocks.find((item) => item.id === structureId && item.kind === "structure");
+    if (!structure || structure.kind !== "structure") return;
+    const field = index === null ? null : normalizeStructField(structure.fields[index], index);
+    setActiveStructId(structureId);
+    setEditingFieldIndex(index);
+    setFieldDraft(field ? { ...field } : { name: "new_field", type: "int", initialValue: "0", arraySize: null, isPointer: false });
+  };
+  const saveField = () => {
+    if (!fieldDraft || !activeStruct) return;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(fieldDraft.name)) { setNotice("필드 이름은 영문자 또는 밑줄로 시작하고 영문자·숫자·밑줄만 사용할 수 있어요."); return; }
+    const fields = activeStruct.fields.map(normalizeStructField);
+    if (fields.some((field, index) => index !== editingFieldIndex && field.name === fieldDraft.name)) { setNotice("같은 구조체 안에서 필드 이름은 중복될 수 없어요."); return; }
+    if (editingFieldIndex === null && fields.length >= 24) { setNotice("구조체에는 최대 24개 필드까지 추가할 수 있어요."); return; }
+    const saved = { ...fieldDraft, id: fieldDraft.id ?? makeId("field"), arraySize: fieldDraft.arraySize ? Math.max(1, Math.min(256, Math.trunc(fieldDraft.arraySize))) : null };
+    if (editingFieldIndex === null) fields.push(saved); else fields[editingFieldIndex] = saved;
+    updateBlock(activeStruct.id, { fields } as Partial<CodeBlock>);
+    setFieldDraft(null);
+    setNotice(`필드 ${saved.name}을 저장했어요.`);
+  };
+  const deleteField = () => {
+    if (!activeStruct || editingFieldIndex === null) return;
+    const fields = activeStruct.fields.map(normalizeStructField).filter((_, index) => index !== editingFieldIndex);
+    updateBlock(activeStruct.id, { fields } as Partial<CodeBlock>);
+    setFieldDraft(null);
+    setNotice("구조체 필드를 삭제했어요.");
+  };
+  const moveField = (structureId: string, index: number, delta: number) => {
+    const structure = blocks.find((item) => item.id === structureId && item.kind === "structure");
+    if (!structure || structure.kind !== "structure") return;
+    const fields = structure.fields.map(normalizeStructField);
+    const target = index + delta;
+    if (target < 0 || target >= fields.length) return;
+    [fields[index], fields[target]] = [fields[target], fields[index]];
+    updateBlock(structureId, { fields } as Partial<CodeBlock>);
+  };
+  const setPointerTarget = (target: (typeof pointerTargets)[number]) => {
+    if (!activePointer || !compatiblePointerTargets(activePointer, blocks).some((candidate) => candidate.id === target.id)) return;
+    updateBlock(activePointer.id, { target: target.name, targetId: target.id } as Partial<CodeBlock>);
+    setActivePointerId(null);
+    setNotice(`${activePointer.name} → ${target.name} 연결을 저장했어요.`);
+  };
+  const setPointerType = (type: string) => {
+    if (!activePointer) return;
+    const target = resolvePointerTarget(activePointer, blocks);
+    const preserveTarget = target?.type === type && target.scope === (activePointer.scope ?? "main()");
+    updateBlock(activePointer.id, { pointeeType: type, target: preserveTarget ? target.name : null, targetId: preserveTarget ? target.id : undefined } as Partial<CodeBlock>);
+    setPointerPanel("menu");
+    setNotice(`${activePointer.name}의 타입을 ${type}*로 설정했어요.${target && target.type !== type ? " 기존 대상 연결은 타입이 달라 NULL로 바꿨어요." : ""}`);
+  };
+  const recordBlockLayout = (id: string, layout: { x: number; y: number; width: number; height: number }) => {
+    setBlockLayouts((current) => {
+      const previous = current[id];
+      if (previous && previous.x === layout.x && previous.y === layout.y && previous.width === layout.width && previous.height === layout.height) return current;
+      return { ...current, [id]: layout };
+    });
+  };
+  const pointerConnections = blocks.flatMap((block) => {
+    if (block.kind !== "pointer" || block.target === null) return [];
+    const target = resolvePointerTarget(block, blocks);
+    const from = blockLayouts[block.id];
+    const to = target ? blockLayouts[target.id] : null;
+    if (!target || !from || !to) return [];
+    const scaled = (rect: typeof from) => ({ x: rect.x + rect.width * (1 - zoom) / 2, y: rect.y + rect.height * (1 - zoom) / 2, width: rect.width * zoom, height: rect.height * zoom });
+    const a = scaled(from); const b = scaled(to);
+    return [{ id: block.id, x1: a.x + a.width / 2, y1: a.y + a.height / 2, x2: b.x + b.width / 2, y2: b.y + b.height / 2 }];
+  });
   const onPaletteDrag = (event: any, kind: CodeBlock["kind"]) => { event?.dataTransfer?.setData("application/x-psp-block", kind); event?.dataTransfer?.setData("text/plain", kind); };
   const onWorkspaceDrop = (event: any, index: number) => {
     event?.preventDefault?.();
@@ -147,18 +235,38 @@ export default function StudioScreen() {
           </View>
 
           <View style={[styles.canvasPane, wide && styles.canvasWide]}>
-            <View style={styles.canvasHeader}><View><Text style={styles.paneTitle}>작업 공간</Text><Text style={styles.canvasSub}>블록을 끌어 연결하고 프로그램을 구성하세요</Text></View><View style={styles.zoomControls}><Pressable accessibilityLabel="축소" onPress={() => setZoom((value) => Math.max(0.7, Math.round((value - 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>−</Text></Pressable><Text style={styles.zoomValue}>{Math.round(zoom * 100)}%</Text><Pressable accessibilityLabel="확대" onPress={() => setZoom((value) => Math.min(1.5, Math.round((value + 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>＋</Text></Pressable></View></View>
-            {mode === "blocks" ? <ScrollView style={styles.workspace} contentContainerStyle={styles.workspaceContent}>
+            <View style={styles.canvasHeader}><View><Text style={styles.paneTitle}>작업 공간</Text><Text style={styles.canvasSub}>블록을 끌어 연결하고 프로그램을 구성하세요{pointerDiagnostics.length ? ` · 포인터 오류 ${pointerDiagnostics.length}` : ""}</Text></View><View style={styles.zoomControls}><Pressable accessibilityLabel="축소" onPress={() => setZoom((value) => Math.max(0.7, Math.round((value - 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>−</Text></Pressable><Text style={styles.zoomValue}>{Math.round(zoom * 100)}%</Text><Pressable accessibilityLabel="확대" onPress={() => setZoom((value) => Math.min(1.5, Math.round((value + 0.1) * 10) / 10))} style={styles.zoomButton}><Text style={styles.zoomText}>＋</Text></Pressable></View></View>
+            {notice ? <Pressable onPress={() => setNotice("")} style={extraStyles.noticeBar}><Text numberOfLines={2} style={extraStyles.noticeText}>{notice}</Text><Text style={extraStyles.noticeClose}>×</Text></Pressable> : null}
+            {mode === "blocks" ? <ScrollView style={styles.workspace} contentContainerStyle={styles.workspaceContent} onContentSizeChange={(width, height) => setWorkspaceSize((size) => size.width === width && size.height === height ? size : { width, height })}>
               <View style={styles.gridDots} pointerEvents="none" />
-              {blocks.map((block, index) => <View key={block.id} {...dragProps({ onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, index) })}>
+              <Svg pointerEvents="none" width={Math.max(workspaceSize.width, 400)} height={Math.max(workspaceSize.height, 400)} style={extraStyles.pointerLines}>
+                {pointerConnections.map((connection) => <Line key={connection.id} x1={connection.x1} y1={connection.y1} x2={connection.x2} y2={connection.y2} stroke="#E33445" strokeWidth={3} strokeLinecap="round" />)}
+              </Svg>
+              {blocks.map((block, index) => <View key={block.id} onLayout={(event) => recordBlockLayout(block.id, event.nativeEvent.layout)} {...dragProps({ onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, index) })}>
                 {index > 0 && <View style={styles.connector}><View style={[styles.connectorLine, { backgroundColor: BLOCK_COLORS[block.kind] }]} /></View>}
                 <View style={[styles.blockRow, { transform: [{ scale: zoom }] }]} {...dragProps({ draggable: true, onDragStart: (event: any) => startDrag(event, index), onDragOver: (event: any) => event?.preventDefault?.(), onDrop: (event: any) => onWorkspaceDrop(event, index) })}>
-                  <View style={[styles.workspaceBlock, { backgroundColor: BLOCK_COLORS[block.kind] }]}><View style={styles.puzzleTop} /><Text style={styles.workspaceBlockText}>{blockText(block) as any}</Text>
-                    {block.kind === "variable" && <View style={styles.inlineEditors}><TextInput value={block.name} onChangeText={(name) => updateBlock(block.id, { name } as Partial<CodeBlock>)} style={styles.smallInput} /><TextInput value={String(block.value)} keyboardType="numeric" onChangeText={(value) => updateBlock(block.id, { value: Number(value) || 0 } as Partial<CodeBlock>)} style={styles.smallInput} /></View>}
+                  <Pressable delayLongPress={520} onLongPress={block.kind === "pointer" ? () => { setActivePointerId(block.id); setPointerPanel("menu"); } : undefined} style={[styles.workspaceBlock, { backgroundColor: BLOCK_COLORS[block.kind] }, block.kind === "pointer" && extraStyles.pointerObject]}>
+                    <View style={styles.puzzleTop} /><Text style={styles.workspaceBlockText}>{blockText(block) as any}</Text>
+                    {block.kind === "variable" && <View style={styles.inlineEditors}><TextInput value={block.name} onChangeText={(name) => updateBlock(block.id, { name } as Partial<CodeBlock>)} style={styles.smallInput} /><TextInput value={String(block.value)} keyboardType="numeric" onChangeText={(value) => updateBlock(block.id, { value: Number(value) || 0 } as Partial<CodeBlock>)} style={styles.smallInput} /><Pressable onPress={() => updateBlock(block.id, { valueType: block.valueType === "float" ? "int" : "float" } as Partial<CodeBlock>)} style={extraStyles.smallToggle}><Text style={extraStyles.smallToggleText}>{block.valueType ?? "int"}</Text></Pressable></View>}
+                    {block.kind === "pointer" && <View style={styles.inlineEditors}><TextInput value={block.name} onChangeText={(name) => updateBlock(block.id, { name } as Partial<CodeBlock>)} style={styles.smallInput} /><Text style={extraStyles.pointerHint}>길게 눌러 대상 편집</Text></View>}
                     {block.kind === "print" && <TextInput value={block.text} onChangeText={(text) => updateBlock(block.id, { text } as Partial<CodeBlock>)} style={styles.inlineTextInput} />}
                     {block.kind === "repeat" && <TextInput value={String(block.count)} keyboardType="numeric" onChangeText={(value) => updateBlock(block.id, { count: Number(value) || 1 } as Partial<CodeBlock>)} style={styles.smallInput} />}
+                    {block.kind === "structure" && <View style={extraStyles.structureBox}>
+                      <View style={styles.inlineEditors}><TextInput value={block.name} onChangeText={(name) => updateBlock(block.id, { name } as Partial<CodeBlock>)} style={styles.smallInput} placeholder="타입 이름" /><TextInput value={block.instanceName ?? "player"} onChangeText={(instanceName) => updateBlock(block.id, { instanceName } as Partial<CodeBlock>)} style={styles.smallInput} placeholder="인스턴스" /></View>
+                      {block.fields.map((rawField, fieldIndex) => { const field = normalizeStructField(rawField, fieldIndex); return <View key={field.id ?? `${field.name}-${fieldIndex}`} style={extraStyles.structFieldRow}>
+                        <Pressable onPress={() => openFieldEditor(block.id, fieldIndex)} style={extraStyles.structFieldName}><Text numberOfLines={1} style={extraStyles.structFieldText}>{fieldLabel(field)} = {field.initialValue || "0"}</Text></Pressable>
+                        <Pressable accessibilityLabel="필드 위로" onPress={() => moveField(block.id, fieldIndex, -1)} style={extraStyles.fieldOrderButton}><Text style={extraStyles.fieldOrderText}>↑</Text></Pressable>
+                        <Pressable accessibilityLabel="필드 아래로" onPress={() => moveField(block.id, fieldIndex, 1)} style={extraStyles.fieldOrderButton}><Text style={extraStyles.fieldOrderText}>↓</Text></Pressable>
+                      </View>; })}
+                      <Pressable onPress={() => openFieldEditor(block.id)} style={extraStyles.addFieldButton}><Text style={extraStyles.addFieldText}>＋ 필드 추가</Text></Pressable>
+                    </View>}
+                    {block.kind === "fieldAccess" && (() => { const owner = blocks.find((candidate) => candidate.kind === "structure" && (candidate.instanceName ?? "player") === block.instanceName); const fieldNames = owner?.kind === "structure" ? owner.fields.map((field) => normalizeStructField(field).name) : []; return <View style={extraStyles.fieldAccessEditors}>
+                      <View style={styles.inlineEditors}><TextInput value={block.instanceName} onChangeText={(instanceName) => updateBlock(block.id, { instanceName } as Partial<CodeBlock>)} style={styles.smallInput} /><TextInput value={block.fieldName} onChangeText={(fieldName) => updateBlock(block.id, { fieldName } as Partial<CodeBlock>)} style={styles.smallInput} placeholder="필드" /><Pressable onPress={() => updateBlock(block.id, { operation: block.operation === "read" ? "write" : "read" } as Partial<CodeBlock>)} style={extraStyles.smallToggle}><Text style={extraStyles.smallToggleText}>{block.operation === "read" ? "읽기" : "쓰기"}</Text></Pressable></View>
+                      {fieldNames.length > 0 && <View style={extraStyles.suggestions}>{fieldNames.map((fieldName) => <Pressable key={fieldName} onPress={() => updateBlock(block.id, { fieldName } as Partial<CodeBlock>)} style={extraStyles.suggestionChip}><Text style={extraStyles.suggestionText}>{fieldName}</Text></Pressable>)}</View>}
+                      {block.operation === "write" && <TextInput value={block.value} onChangeText={(value) => updateBlock(block.id, { value } as Partial<CodeBlock>)} style={styles.inlineTextInput} placeholder="필드에 쓸 값" />}
+                    </View>; })()}
                     <View style={styles.puzzleBottom} />
-                  </View>
+                  </Pressable>
                   <View style={styles.blockTools}><Pressable accessibilityLabel="위로 이동" onPress={() => moveBlock(index, index - 1)} style={styles.miniTool}><Ionicons name="chevron-up" size={15} color={C.muted} /></Pressable><Pressable accessibilityLabel="아래로 이동" onPress={() => moveBlock(index, index + 1)} style={styles.miniTool}><Ionicons name="chevron-down" size={15} color={C.muted} /></Pressable><Pressable accessibilityLabel="블록 삭제" onPress={() => removeBlock(block.id)} style={styles.miniTool}><Ionicons name="close" size={15} color={C.muted} /></Pressable></View>
                 </View>
               </View>)}
@@ -183,6 +291,55 @@ export default function StudioScreen() {
           </View>
         </View>
       </View>
+      <Modal visible={Boolean(activePointer)} transparent animationType="fade" onRequestClose={() => setActivePointerId(null)}>
+        <View style={extraStyles.modalBackdrop}><Pressable style={extraStyles.modalDismiss} onPress={() => setActivePointerId(null)} /><View style={extraStyles.modalSheet}>
+          {activePointer && <>
+            <Text style={extraStyles.modalTitle}>포인터 편집 · {activePointer.name}</Text>
+            {pointerPanel === "menu" && <>
+              <Text style={extraStyles.modalSub}>현재 {getPointerType(activePointer)}* · {resolvePointerTarget(activePointer, blocks)?.name ?? "NULL"}</Text>
+              <Pressable onPress={() => setPointerPanel("targets")} style={extraStyles.menuAction}><Text style={extraStyles.menuActionText}>변수 지정 / 참조 대상 변경</Text></Pressable>
+              <Pressable onPress={() => setPointerPanel("types")} style={extraStyles.menuAction}><Text style={extraStyles.menuActionText}>포인터 타입 설정</Text></Pressable>
+              <Pressable onPress={() => Alert.alert("포인터 타입", `${getPointerType(activePointer)}* 포인터입니다. 현재 대상: ${resolvePointerTarget(activePointer, blocks)?.type ?? "NULL"} ${resolvePointerTarget(activePointer, blocks)?.name ?? ""}`)} style={extraStyles.menuAction}><Text style={extraStyles.menuActionText}>포인터 타입 확인</Text></Pressable>
+              <Pressable onPress={() => { updateBlock(activePointer.id, { target: null, targetId: undefined } as Partial<CodeBlock>); setActivePointerId(null); setNotice(`${activePointer.name}을(를) NULL로 지정했어요.`); }} style={extraStyles.menuAction}><Text style={[extraStyles.menuActionText, extraStyles.nullAction]}>NULL 지정</Text></Pressable>
+              <Pressable onPress={() => { const target = resolvePointerTarget(activePointer, blocks); const diagnostic = pointerDiagnostics.find((item) => item.pointerId === activePointer.id); Alert.alert("포인터 정보", `이름: ${activePointer.name}\n타입: ${getPointerType(activePointer)}*\n대상: ${target?.name ?? "NULL"}\n대상 타입: ${target?.type ?? "없음"}\n스코프: ${activePointer.scope ?? "main()"}${diagnostic ? `\n검사: ${diagnostic.message}` : "\n검사: 정상"}`); }} style={extraStyles.menuAction}><Text style={extraStyles.menuActionText}>포인터 정보</Text></Pressable>
+            </>}
+            {pointerPanel === "targets" && <>
+              <View style={extraStyles.modalTitleRow}><Pressable onPress={() => setPointerPanel("menu")}><Text style={extraStyles.backText}>‹ 메뉴</Text></Pressable><Text style={extraStyles.modalSub}>{getPointerType(activePointer)}* 호환 대상만 선택 가능</Text></View>
+              <ScrollView style={extraStyles.modalList}>
+                {pointerTargets.map((target) => { const enabled = compatiblePointerTargets(activePointer, blocks).some((candidate) => candidate.id === target.id); return <Pressable key={target.id} disabled={!enabled} onPress={() => setPointerTarget(target)} style={[extraStyles.targetOption, !enabled && extraStyles.targetDisabled]}>
+                  <Text style={extraStyles.targetName}>{target.name}{activePointer.targetId === target.id || (!activePointer.targetId && activePointer.target === target.name) ? "  ✓" : ""}</Text>
+                  <Text style={extraStyles.targetDetails}>타입 {target.type} · 값 {target.value} · 범위 {target.scope}{enabled ? "" : ` · ${target.type !== getPointerType(activePointer) ? "타입 불일치" : "범위 불일치"}`}</Text>
+                </Pressable>; })}
+                {pointerTargets.length === 0 && <Text style={extraStyles.emptyModal}>현재 스코프에 참조 후보가 없습니다.</Text>}
+              </ScrollView>
+            </>}
+            {pointerPanel === "types" && <>
+              <View style={extraStyles.modalTitleRow}><Pressable onPress={() => setPointerPanel("menu")}><Text style={extraStyles.backText}>‹ 메뉴</Text></Pressable><Text style={extraStyles.modalSub}>가리키는 데이터 타입 선택</Text></View>
+              <View style={extraStyles.typeOptions}>{availablePointerTypes.map((type) => <Pressable key={type} onPress={() => setPointerType(type)} style={[extraStyles.typeOption, type === getPointerType(activePointer) && extraStyles.typeSelected]}><Text style={[extraStyles.typeOptionText, type === getPointerType(activePointer) && extraStyles.typeOptionTextSelected]}>{type}*</Text></Pressable>)}</View>
+            </>}
+            <Pressable onPress={() => setActivePointerId(null)} style={extraStyles.modalClose}><Text style={extraStyles.modalCloseText}>닫기</Text></Pressable>
+          </>}
+        </View></View>
+      </Modal>
+      <Modal visible={Boolean(fieldDraft && activeStruct)} transparent animationType="slide" onRequestClose={() => setFieldDraft(null)}>
+        <View style={extraStyles.modalBackdrop}><Pressable style={extraStyles.modalDismiss} onPress={() => setFieldDraft(null)} /><View style={extraStyles.modalSheet}>
+          {fieldDraft && activeStruct && <>
+            <Text style={extraStyles.modalTitle}>{editingFieldIndex === null ? `${activeStruct.name} 필드 추가` : "구조체 필드 편집"}</Text>
+            <ScrollView style={extraStyles.fieldEditorScroll} keyboardShouldPersistTaps="handled">
+              <Text style={extraStyles.fieldCaption}>데이터 타입</Text>
+              <View style={extraStyles.typeOptions}>{[...STRUCT_FIELD_TYPES, ...blocks.filter((block): block is Extract<CodeBlock, { kind: "structure" }> => block.kind === "structure" && block.id !== activeStruct.id).map((block) => block.name)].map((type) => <Pressable key={type} onPress={() => setFieldDraft({ ...fieldDraft, type })} style={[extraStyles.typeOption, type === fieldDraft.type && extraStyles.typeSelected]}><Text style={[extraStyles.typeOptionText, type === fieldDraft.type && extraStyles.typeOptionTextSelected]}>{type}</Text></Pressable>)}</View>
+              <Text style={extraStyles.fieldCaption}>필드 이름</Text><TextInput value={fieldDraft.name} onChangeText={(name) => setFieldDraft({ ...fieldDraft, name })} autoCapitalize="none" style={extraStyles.fieldInput} placeholder="예: health" />
+              <Text style={extraStyles.fieldCaption}>초기값</Text><TextInput value={fieldDraft.initialValue} onChangeText={(initialValue) => setFieldDraft({ ...fieldDraft, initialValue })} style={extraStyles.fieldInput} placeholder="0" />
+              <View style={extraStyles.fieldFlags}>
+                <Pressable onPress={() => setFieldDraft({ ...fieldDraft, isPointer: !fieldDraft.isPointer })} style={[extraStyles.flagButton, fieldDraft.isPointer && extraStyles.flagSelected]}><Text style={[extraStyles.flagText, fieldDraft.isPointer && extraStyles.flagTextSelected]}>{fieldDraft.isPointer ? "✓ " : ""}포인터 필드</Text></Pressable>
+                <Pressable onPress={() => setFieldDraft({ ...fieldDraft, arraySize: fieldDraft.arraySize ? null : 8 })} style={[extraStyles.flagButton, Boolean(fieldDraft.arraySize) && extraStyles.flagSelected]}><Text style={[extraStyles.flagText, Boolean(fieldDraft.arraySize) && extraStyles.flagTextSelected]}>{fieldDraft.arraySize ? "✓ " : ""}배열</Text></Pressable>
+              </View>
+              {Boolean(fieldDraft.arraySize) && <><Text style={extraStyles.fieldCaption}>배열 크기</Text><TextInput value={String(fieldDraft.arraySize)} keyboardType="number-pad" onChangeText={(value) => setFieldDraft({ ...fieldDraft, arraySize: Math.max(1, Math.min(256, Number(value) || 1)) })} style={extraStyles.fieldInput} /></>}
+            </ScrollView>
+            <View style={extraStyles.modalButtonRow}>{editingFieldIndex !== null && <Pressable onPress={deleteField} style={extraStyles.deleteFieldButton}><Text style={extraStyles.deleteFieldText}>삭제</Text></Pressable>}<Pressable onPress={() => setFieldDraft(null)} style={extraStyles.cancelButton}><Text style={extraStyles.cancelText}>취소</Text></Pressable><Pressable onPress={saveField} style={extraStyles.primaryButton}><Text style={extraStyles.primaryText}>저장</Text></Pressable></View>
+          </>}
+        </View></View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -195,4 +352,18 @@ const styles = StyleSheet.create({
   workspaceLayout: { flex: 1, flexDirection: "column", gap: 1 }, workspaceWide: { flexDirection: "row" }, palettePane: { backgroundColor: C.white, minHeight: 214, borderBottomWidth: 1, borderColor: C.line }, paneWide: { width: 280, minHeight: 0, borderRightWidth: 1, borderBottomWidth: 0 }, paneTitle: { fontSize: 13, fontWeight: "900", color: C.ink }, editorBody: { flex: 1, flexDirection: "row" }, categoryList: { width: 80, borderRightWidth: 1, borderColor: C.line }, categoryItem: { height: 52, alignItems: "center", justifyContent: "center", gap: 3, borderLeftWidth: 3, borderLeftColor: "transparent" }, categoryLabel: { color: C.muted, fontSize: 10, fontWeight: "700" }, categoryLabelActive: { color: C.ink, fontWeight: "900" }, paletteList: { flex: 1, padding: 9 }, paletteBlock: { minHeight: 54, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 9, justifyContent: "center", position: "relative", borderTopLeftRadius: 3, borderTopRightRadius: 12, borderBottomRightRadius: 12, borderBottomLeftRadius: 12 }, puzzleTab: { position: "absolute", top: -3, left: 17, height: 7, width: 24, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.3)" }, paletteBlockText: { color: "#fff", fontSize: 12, fontWeight: "900" }, paletteHelp: { color: "rgba(255,255,255,0.88)", fontSize: 9, marginTop: 2 }, dragHelp: { color: C.muted, fontSize: 9, lineHeight: 14, paddingHorizontal: 3, paddingVertical: 5 },
   canvasPane: { flex: 1, minHeight: 390, backgroundColor: "#FAFBFC", borderBottomWidth: 1, borderColor: C.line }, canvasWide: { minWidth: 400, borderBottomWidth: 0 }, canvasHeader: { minHeight: 52, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: C.white, borderBottomWidth: 1, borderColor: C.line }, canvasSub: { color: C.muted, fontSize: 9, marginTop: 3 }, zoomControls: { flexDirection: "row", alignItems: "center", gap: 7 }, zoomButton: { height: 27, width: 29, alignItems: "center", justifyContent: "center", backgroundColor: "#F0F1F4" }, zoomText: { color: C.ink, fontSize: 17 }, zoomValue: { color: C.muted, fontSize: 10, minWidth: 38, textAlign: "center" }, workspace: { flex: 1, minHeight: 330 }, workspaceContent: { padding: 20, minHeight: 330 }, gridDots: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0.35 }, blockRow: { flexDirection: "row", alignItems: "center", gap: 7, alignSelf: "flex-start", maxWidth: "100%" }, workspaceBlock: { minWidth: 205, maxWidth: 340, minHeight: 46, paddingHorizontal: 15, paddingVertical: 12, justifyContent: "center", borderTopLeftRadius: 3, borderTopRightRadius: 18, borderBottomRightRadius: 14, borderBottomLeftRadius: 14, position: "relative", overflow: "visible" }, puzzleTop: { position: "absolute", top: -3, left: 19, width: 24, height: 8, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, backgroundColor: "rgba(255,255,255,0.28)" }, puzzleBottom: { position: "absolute", bottom: -3, left: 32, width: 24, height: 7, borderTopLeftRadius: 7, borderTopRightRadius: 7, backgroundColor: "rgba(35,35,52,0.16)" }, workspaceBlockText: { color: "#fff", fontSize: 12, fontWeight: "800" }, inlineEditors: { flexDirection: "row", gap: 6, marginTop: 7 }, smallInput: { backgroundColor: "rgba(255,255,255,0.25)", color: "#fff", minWidth: 42, maxWidth: 100, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, fontSize: 11, fontWeight: "800" }, inlineTextInput: { marginTop: 6, backgroundColor: "rgba(255,255,255,0.24)", color: "#fff", paddingHorizontal: 8, paddingVertical: 5, borderRadius: 11, fontSize: 11 }, blockTools: { flexDirection: "row", gap: 2 }, miniTool: { width: 25, height: 25, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: C.line }, connector: { height: 10, width: 33, borderLeftWidth: 3, borderColor: "#ADB3BF", marginLeft: 32 }, connectorLine: { height: 10, width: 3 }, dropEnd: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginTop: 8, borderWidth: 1, borderStyle: "dashed", borderColor: "#C9CDD5", alignSelf: "flex-start" }, dropRing: { width: 12, height: 12, borderRadius: 8, borderWidth: 2, borderColor: "#9BA2AE" }, dropText: { color: C.muted, fontSize: 10 }, emptyWorkspace: { color: C.muted, fontSize: 11, padding: 12 }, codeInput: { minHeight: 270, padding: 14, color: "#EDF0F7", backgroundColor: "#222536", fontSize: 11, lineHeight: 18, fontFamily: "monospace" }, regenerate: { padding: 10 }, regenerateText: { color: "#6750A4", fontSize: 11, fontWeight: "800" },
   stagePane: { backgroundColor: C.white, padding: 12, minHeight: 270, borderBottomWidth: 1, borderColor: C.line }, stageTitleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }, resolution: { fontFamily: "monospace", color: C.muted, fontSize: 9 }, stage: { width: "100%", aspectRatio: 480 / 272, backgroundColor: "#171B2A", padding: 9, justifyContent: "space-between" }, stageTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, stageGameName: { color: "#939BAD", fontSize: 8, letterSpacing: 1.2, fontWeight: "800" }, liveDot: { width: 7, height: 7, borderRadius: 5, backgroundColor: "#747B88" }, liveOn: { backgroundColor: C.green }, stageContent: { flex: 1, alignItems: "center", justifyContent: "center", gap: 3 }, stageLogo: { color: "#FFD500", fontWeight: "900", fontSize: 28, letterSpacing: 2 }, stageHint: { color: "#A7ADBB", fontSize: 9 }, stageOutput: { color: "#fff", fontSize: 11, fontFamily: "monospace" }, stageFooter: { flexDirection: "row", justifyContent: "space-between" }, stageFooterText: { color: "#8C93A2", fontSize: 8, fontFamily: "monospace" }, spriteHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 13, marginBottom: 5 }, addSprite: { paddingHorizontal: 7, paddingVertical: 4, backgroundColor: "#F0F1F4" }, addSpriteText: { color: C.ink, fontSize: 9, fontWeight: "800" }, spriteStrip: { maxHeight: 68 }, spriteItem: { width: 58, alignItems: "center", padding: 4, marginRight: 5, borderWidth: 1, borderColor: "transparent" }, spriteSelected: { borderColor: C.blue, backgroundColor: "#EEF5FF" }, spriteThumb: { width: 29, height: 29, borderRadius: 3 }, spriteName: { color: C.ink, fontSize: 8, marginTop: 3, maxWidth: 54 }, emptySprite: { borderWidth: 1, borderStyle: "dashed", borderColor: C.line, padding: 10 }, emptySpriteText: { color: C.muted, fontSize: 9 }, propertyTabs: { flexDirection: "row", borderBottomWidth: 1, borderColor: C.line, marginTop: 9 }, propertyTab: { paddingHorizontal: 8, paddingVertical: 7, borderBottomWidth: 2, borderBottomColor: "transparent" }, propertyTabActive: { borderBottomColor: C.blue }, propertyTabText: { color: C.muted, fontSize: 9 }, propertyTabTextActive: { color: C.ink, fontWeight: "900" }, propertyBody: { paddingVertical: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, propertyText: { color: C.muted, fontSize: 9, flex: 1 }, propertyLink: { color: C.blue, fontSize: 9, fontWeight: "800" },
+});
+
+
+const extraStyles = StyleSheet.create({
+  noticeBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#FFF5DA", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: 1, borderColor: "#F0D681" }, noticeText: { color: "#665112", fontSize: 10, flex: 1 }, noticeClose: { fontSize: 17, color: "#665112", paddingHorizontal: 7 },
+  pointerLines: { position: "absolute", top: 0, left: 0, zIndex: 0 }, pointerObject: { borderWidth: 2, borderColor: "#B32331", borderLeftWidth: 6 },
+  smallToggle: { paddingHorizontal: 8, paddingVertical: 5, backgroundColor: "rgba(255,255,255,0.2)", borderRadius: 10 }, smallToggleText: { color: "#fff", fontSize: 10, fontWeight: "900" }, pointerHint: { color: "#fff", fontSize: 9, opacity: 0.9 },
+  structureBox: { marginTop: 7, padding: 7, borderWidth: 1, borderColor: "rgba(255,255,255,0.38)", backgroundColor: "rgba(30,20,80,0.11)" }, structFieldRow: { minHeight: 27, flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 }, structFieldName: { flex: 1, minWidth: 0, paddingVertical: 4 }, structFieldText: { color: "#fff", fontSize: 10, fontWeight: "700" }, fieldOrderButton: { width: 25, height: 23, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.18)" }, fieldOrderText: { color: "#fff", fontSize: 12, fontWeight: "900" }, addFieldButton: { marginTop: 6, minHeight: 27, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.6)", alignItems: "center", justifyContent: "center" }, addFieldText: { color: "#fff", fontWeight: "900", fontSize: 10 },
+  fieldAccessEditors: { marginTop: 2 }, suggestions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 5 }, suggestionChip: { paddingHorizontal: 7, paddingVertical: 3, backgroundColor: "rgba(255,255,255,0.2)", borderRadius: 8 }, suggestionText: { color: "#fff", fontSize: 9, fontWeight: "800" },
+  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(18,22,34,0.42)" }, modalDismiss: { ...StyleSheet.absoluteFill }, modalSheet: { width: "100%", maxWidth: 560, maxHeight: "86%", alignSelf: "center", padding: 18, backgroundColor: C.white, borderTopLeftRadius: 18, borderTopRightRadius: 18, gap: 10 }, modalTitle: { color: C.ink, fontSize: 17, fontWeight: "900" }, modalSub: { color: C.muted, fontSize: 11 }, modalTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginVertical: 5 }, backText: { color: C.blue, fontSize: 12, fontWeight: "800" },
+  menuAction: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, backgroundColor: "#FAFBFC" }, menuActionText: { color: C.ink, fontWeight: "800", fontSize: 13 }, nullAction: { color: "#B42332" }, modalList: { maxHeight: 340 }, targetOption: { padding: 11, borderWidth: 1, borderColor: C.line, marginTop: 6 }, targetDisabled: { opacity: 0.44 }, targetName: { color: C.ink, fontSize: 13, fontWeight: "900" }, targetDetails: { color: C.muted, fontSize: 10, marginTop: 3 }, emptyModal: { color: C.muted, fontSize: 12, paddingVertical: 18 },
+  typeOptions: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginVertical: 5 }, typeOption: { paddingHorizontal: 11, paddingVertical: 8, borderWidth: 1, borderColor: C.line, backgroundColor: "#FAFBFC" }, typeSelected: { borderColor: C.blue, backgroundColor: "#EEF5FF" }, typeOptionText: { color: C.ink, fontSize: 11, fontWeight: "700" }, typeOptionTextSelected: { color: "#245FAF", fontWeight: "900" }, modalClose: { alignItems: "center", paddingVertical: 10 }, modalCloseText: { color: C.muted, fontWeight: "800" },
+  fieldEditorScroll: { maxHeight: 440 }, fieldCaption: { color: C.muted, fontSize: 11, fontWeight: "800", marginTop: 8, marginBottom: 4 }, fieldInput: { borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingVertical: 9, color: C.ink, fontSize: 13 }, fieldFlags: { flexDirection: "row", gap: 8, marginTop: 12 }, flagButton: { borderWidth: 1, borderColor: C.line, paddingHorizontal: 10, paddingVertical: 8 }, flagSelected: { borderColor: C.blue, backgroundColor: "#EEF5FF" }, flagText: { color: C.muted, fontSize: 11, fontWeight: "700" }, flagTextSelected: { color: "#245FAF", fontWeight: "900" },
+  modalButtonRow: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 7 }, deleteFieldButton: { marginRight: "auto", paddingHorizontal: 12, paddingVertical: 9, backgroundColor: "#FDEBED" }, deleteFieldText: { color: "#B42332", fontSize: 11, fontWeight: "900" }, cancelButton: { paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1, borderColor: C.line }, cancelText: { color: C.ink, fontSize: 11, fontWeight: "800" }, primaryButton: { paddingHorizontal: 16, paddingVertical: 9, backgroundColor: C.blue }, primaryText: { color: C.white, fontSize: 11, fontWeight: "900" },
 });
