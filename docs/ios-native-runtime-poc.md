@@ -28,6 +28,14 @@ The first command checks out the pinned upstream source under `.native-deps/`, b
 
 The current build step adapts the upstream CMake shared-library target into an Apple framework bundle. It is an experimental packaging bridge and requires validation on macOS/Xcode before use. It does not by itself provide the libretro callbacks that a frontend must implement.
 
+## PSPDEV integration path
+
+PSPDEV is a hosted compiler toolchain, not a runtime library that can be linked into the Expo module. The official [PSPDEV meta-repository](https://github.com/pspdev/pspdev) builds the compiler toolchain, PSPSDK, packages, and host tools. Its documented build requires a host GCC/Clang and common build utilities. Those host executables cannot be started directly by a normal iOS app.
+
+The proposed on-device route is to embed an iSH-derived Linux runtime, then build or install PSPDEV for the runtime's Linux ABI. iSH describes itself as an iOS app using x86 user-mode emulation and Linux syscall translation. Its command-line test filesystem is Alpine i386, so the PSPDEV host binaries must match that ABI; an ARM64 macOS or Debian Linux toolchain build is not interchangeable. See the [iSH project](https://github.com/ish-app/ish) and [PSPDEV build instructions](https://github.com/pspdev/pspdev).
+
+That route still requires an iOS-native iSH integration, a compatible Alpine filesystem, an i386-host PSPDEV build, and a bridge between the app's project files and the emulated filesystem. None of those pieces is in this PoC. `pspdevCompiler` therefore stays `not_linked`, and the Build screen continues to identify the Debian runner as its actual compiler path.
+
 ## Generate the native project
 
 Run `pnpm ios:prebuild` on a machine with Node.js. Expo generates the iOS project and autolinks the local module. Then install pods and build the app using Xcode on macOS. `ios/` is generated and ignored by Git; the module source is committed under `modules/`.
@@ -37,5 +45,5 @@ Run `pnpm ios:prebuild` on a machine with Node.js. Expo generates the iOS projec
 1. Run `pnpm ppsspp:ios` on macOS; verify both XCFramework slices, CocoaPods linkage, code signing, and a custom iOS device build.
 2. Implement a libretro frontend with iOS lifecycle, GLES/Metal-compatible rendering, audio, input, and file loading; only then test real game execution and report emulator readiness.
 3. Verify PBP rejection, duplicate naming, and app-container persistence with real EBOOT.PBP files.
-4. Prototype the smallest PSPDEV compile/link/package path that can run within iOS constraints. PSPDEV's current GCC/binutils host toolchain is not an iOS library; iSH itself is not an embedded PSP compiler.
+4. Integrate an iSH-derived runtime with app-owned project-file access, then build and test PSPDEV plus PSPSDK for its i386 Linux ABI. Verify an actual `psp-gcc` compile/link and EBOOT.PBP packaging on a device.
 5. Revisit App Store distribution and source delivery for the combined GPL components before shipping.
