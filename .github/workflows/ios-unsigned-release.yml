@@ -63,10 +63,17 @@ jobs:
             exit 1
           fi
 
-          SCHEME="$(xcodebuild -list -json -workspace "$WORKSPACE" \
-            | python3 -c 'import json,sys; schemes=json.load(sys.stdin)["workspace"]["schemes"]; print(next((s for s in schemes if not s.startswith("Pods-")), ""))')"
-          if [[ -z "$SCHEME" ]]; then
-            echo "Could not find an application scheme in $WORKSPACE." >&2
+          PROJECT="$(find ios -maxdepth 1 -type d -name '*.xcodeproj' -print -quit)"
+          if [[ -z "$PROJECT" ]]; then
+            echo "Expo Prebuild did not create an Xcode project." >&2
+            exit 1
+          fi
+
+          SCHEME="$(basename "$PROJECT" .xcodeproj)"
+          SCHEMES_JSON="$(xcodebuild -list -json -workspace "$WORKSPACE")"
+          if ! printf '%s' "$SCHEMES_JSON" | python3 -c 'import json,sys; expected=sys.argv[1]; schemes=json.load(sys.stdin)["workspace"]["schemes"]; sys.exit(0 if expected in schemes else 1)' "$SCHEME"; then
+            echo "The app scheme $SCHEME was not found in $WORKSPACE." >&2
+            printf '%s' "$SCHEMES_JSON" | python3 -c 'import json,sys; print("Available schemes:", ", ".join(json.load(sys.stdin)["workspace"]["schemes"]))' >&2
             exit 1
           fi
 
